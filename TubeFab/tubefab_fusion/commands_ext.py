@@ -897,6 +897,7 @@ def import_created(args):
 
 PALETTE_ID = "TubeFabPalette"
 WORKFLOW = [
+    ("Start here", [("TubeFab_AutoCage", "Auto cage from scan (one click)")]),
     ("Set up", [("TubeFab_Dies", "1. Review dies + calibrate")]),
     ("Design", [("TubeFab_Sketch3D", "3D tube sketch"), ("TubeFab_Place", "Place points"),
                 ("TubeFab_Tube", "Tube from lines / points"), ("TubeFab_Extract", "Extract / reconcile imported"),
@@ -1022,3 +1023,5 @@ EXT_COMMANDS = [
 
 from .commands_rules import RULE_COMMANDS  # noqa: E402
 EXT_COMMANDS += RULE_COMMANDS
+from .commands_cagegen import CAGEGEN_COMMANDS  # noqa: E402
+EXT_COMMANDS += CAGEGEN_COMMANDS

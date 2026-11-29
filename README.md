@@ -119,6 +119,68 @@ All of these are in the add-in. Each was run live in Fusion, except where marked
 * Licence and automatic-update service: not needed, since you own the code and update it from Git.
 * † Fusion's script channel can't hold an interactive dialog open, so these were checked by clicking through your Fusion UI rather than scripted: every dialog opens, the 3D tube sketch built a tube, Edit Points moved a point with the handle and rebuilt it, Anchors made 26 points, and Show Marks drew the marks.
 
+## Auto Cage from Scan (0.4)
+
+**One dialog** (TubeFab panel → *Auto Cage from Scan*, also first in the palette):
+
+1. Pick the scan (mesh or solid bodies of the car interior).
+2. *Built for*: drift (Formula DRIFT), time attack / track day (SCCA), road racing (NASA),
+   rally / circuit (FIA 253-8), rally raid (FIA 283-8), stage rally USA (ARA), desert (AORC),
+   drag (NHRA), Australia, UK.
+3. *Structure*: roll bar, cage, or full cage.  Enter the vehicle weight.
+4. Click a point on the B-pillar (or behind the seat).  Optional: helmet centre, shoulder point,
+   seats, axes, material, inch / metric stock, gap to the car (default 0.5 in / 12.7 mm).
+5. Tick **Preview** to see the tubes (red = passes through trim), then **OK**: the tubes are
+   built, coped, ordered, rule-checked and structurally checked, and a report opens.
+
+How it fits the car (all measured from the scan): the cabin cross-section at the main hoop
+station gives the floor (not the tunnel), the headliner and the innermost side wall at every
+height; the main hoop legs follow the wall with a knee where it tumbles in, the top bar sits under
+the lowest roof point across its width, and every free bend point is pushed off the scan until
+the gap holds.  The front structure finds the windscreen header and the dash face / kick panel by
+marching forward through the scan, follows the A-pillar to just above the dash and drops
+vertically to the floor; if the bends would not fit the die it lowers the knee or goes straight.
+Formula DRIFT gets continuous side tubes (roof rail + A-pillar) and a windscreen bar instead of a
+3D front hoop (its 180 +/- 10 deg front-hoop rule).
+
+Where the bracing goes (load paths, not decoration): backstays and the diagonal meet the main
+hoop at its top corners, where the FIA main-hoop test loads it; door bars as an X (two level bars
+where a pack limits the angle), harness bar at shoulder height, a dash bar between the front legs,
+roof diagonal, backstay diagonal, windscreen pillars and anti-intrusion bars when the pack asks.
+Sizes are the lightest stock with a die that meets the pack for each member, on a die radius
+>= the pack minimum.
+
+## Structural check
+
+`tubefab_core/structure.py` runs the three FIA safety-cage homologation static load cases
+(Homologation Regulations for Safety Cages, Art. 2.2) on a 3D beam model of the cage:
+
+| Case | Load | Limit |
+|---|---|---|
+| Main hoop, vertical, flat rigid pad on top | 7.5 x m daN | 50 mm |
+| Front hoop, driver side, pad tilted 5 deg forward / 25 deg outward | 3.5 x m daN | 100 mm |
+| Main hoop side, horizontal, 550 mm above the foot | 3.5 x m daN | 50 mm |
+
+m = test mass (vehicle + crew; default vehicle weight + 80 kg).  The analysis is a plastic-hinge
+pushover: the load rises in steps, a hinge forms wherever a tube reaches its plastic moment
+(reduced for axial force), the flat pad picks up new contact points as it comes down, and the
+result is the total deflection along the load axis, or the load at which the cage becomes a
+mechanism.  Compression members are also checked against Euler buckling between braced points.
+Auto Cage then steps up the tubes that yield in the failing cases (hoops keep their OD while a
+thicker wall exists, so the fit holds) and repeats, up to 10 passes.
+
+Assumptions: rigid full-strength welded joints, feet fixed, design yield after welding from
+`structure.DESIGN_YIELD` (DOM / seamless mild 355 MPa, 4130 435 MPa - conservative, edit for your
+certs), small deflections, no tube-wall crushing under the pad.  It is a design and sizing tool:
+not a homologation calculation (Art. 2.2.4 requires an FIA / ASN approved company), not a crash
+simulation, and not a substitute for an engineer's sign-off on a car that will race.
+
+## Runs on its own
+
+Everything above - scan fitting, rule checks, the structural analysis, sizing, shop outputs - is
+plain Python inside the add-in on your PC.  It needs no internet connection, no Claude and no
+other service once installed.
+
 ## Rulebook design guidelines (0.3)
 
 Commands: **Tag Members**, **Rulebook Check**, **Re-run Rulebook Check** (TubeFab panel, and the

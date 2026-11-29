@@ -311,33 +311,54 @@ def check_materials(ctx, out):
                          group="Materials and sizes", weight=2.0))
 
 
-def _member_class(ctx, role):
-    p = ctx.pack
+def member_class(pack, role, has_lateral=False):
+    """Size class of a role in a pack, or None when the member may be any size."""
+    p = pack
     if role == "optional":
         return None
     if p.get("required_roles_only") is not None and role not in p["required_roles_only"]:
         return None
     if role in p.get("member_class", {}):
         return p["member_class"][role]
-    if role in p.get("primary_with_lateral", []) and ctx.by_role("lateral_hoop"):
+    if role in p.get("primary_with_lateral", []) and has_lateral:
         return "primary"
     return p.get("default_class", "secondary")
 
 
-def _rows_for(ctx, cls, mg, bump=0):
-    rows = [r for r in ctx.pack["sizes"] if r["cls"] in (cls, "all") and r["mat"] in ("any", mg)]
+def _member_class(ctx, role):
+    return member_class(ctx.pack, role, bool(ctx.by_role("lateral_hoop")))
+
+
+def size_rows(pack, cls, mg, weight_lb, bump=0):
+    """(rows, problem): the size-table rows that apply.  problem = 'weight' | 'range' | None."""
+    rows = [r for r in pack["sizes"] if r["cls"] in (cls, "all") and r["mat"] in ("any", mg)]
     weighted = [r for r in rows if r["lo"] is not None or r["hi"] is not None]
     if not weighted:
         return rows, None
-    if ctx.weight_lb is None:
+    if weight_lb is None:
         return [], "weight"
-    w = ctx.weight_lb
+    w = weight_lb
     ordered = sorted(weighted, key=lambda r: r["lo"] or 0)
     idx = [i for i, r in enumerate(ordered) if (r["lo"] or 0) <= w and (r["hi"] is None or w <= r["hi"])]
     if not idx:
         return [], "range"
     i = min(idx[0] + bump, len(ordered) - 1)
     return [ordered[i]], None
+
+
+def required_sizes(pack, role, weight_lb, mg="mild", has_lateral=False, bump=0):
+    """[(od_mm, wall_mm)] that satisfy the pack for a role (any one passes), or None for
+    'any size'.  Raises ValueError when the weight is needed but missing / out of range."""
+    cls = member_class(pack, role, has_lateral)
+    if cls is None:
+        return None
+    rows, why = size_rows(pack, cls, mg, weight_lb, bump)
+    if why == "weight":
+        raise ValueError(f"{pack['short']} sizes depend on vehicle weight - enter it")
+    if not rows:
+        return None
+    k = IN if pack["units"] == "in" else 1.0
+    return [(a * k, b * k) for r in rows for a, b in r["alts"] + r.get("equiv", [])]
 
 
 def check_sizes(ctx, out):
@@ -359,7 +380,7 @@ def check_sizes(ctx, out):
         bump = 0
         if p.get("bend_overflow") and role in lim and len(ctx.geoms[tid].bends) > lim[role]:
             bump = 1
-        rows, why = _rows_for(ctx, cls, mg, bump)
+        rows, why = size_rows(p, cls, mg, ctx.weight_lb, bump)
         title = f"Tube size: {tid} ({ROLES[role]})"
         if why == "weight":
             out.append(Check(f"size_{tid}", title, p["sizes"][0]["ref"], "CHECK", SZ(t.od_mm, t.wall_mm),

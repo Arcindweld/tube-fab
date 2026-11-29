@@ -48,7 +48,7 @@ def test_import_and_register(fake_adsk):
     from TubeFab.tubefab_fusion import commands
     entry.run(None)
     from TubeFab.tubefab_fusion.commands_ext import EXT_COMMANDS
-    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 25
+    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 26
     entry.stop(None)
     assert commands.HANDLERS == []
 

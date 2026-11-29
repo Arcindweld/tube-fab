@@ -501,7 +501,8 @@ def start():
         cd.commandCreated.add(h)
         HANDLERS.append(h)
         ctrl = panel.controls.addCommand(cd)
-        ctrl.isPromoted = cid in ("TubeFab_Palette", "TubeFab_Tube", "TubeFab_Cope", "TubeFab_Export")
+        ctrl.isPromoted = cid in ("TubeFab_Palette", "TubeFab_AutoCage", "TubeFab_Tube", "TubeFab_Cope",
+                                  "TubeFab_Export")
 
 
 def stop():
