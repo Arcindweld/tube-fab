@@ -42,6 +42,8 @@ def test_export_all_files_valid(tmp_path):
     g = open(files["gcode_1"]).read()
     lines = g.splitlines()
     assert lines.count("M3") == lines.count("M5") > 0 and lines[-1] == "M30"
+    html = open(files["guide"], encoding="utf-8").read()
+    assert "<svg" in html and "localStorage" in html and "t-XB" in html
 
 
 def test_gcode_kerf_and_lead(tmp_path):
@@ -51,3 +53,20 @@ def test_gcode_kerf_and_lead(tmp_path):
     # first part END A square cut at X = end_trim - kerf/2, lead-in 3 mm further into waste
     i = g.index("( MH END A square )")
     assert g[i + 1].startswith("G0 X") and abs(float(g[i + 1].split()[1][1:]) - (6.35 - 0.75 - 3.0)) < 1e-3
+
+
+def test_gcode_marks_and_stencil(tmp_path):
+    from tubefab_core.gcode import preset, stick_program
+    from tubefab_core.nesting import nest, spec_key
+    sol = solve(sample_project(tabs=True))
+    parts = [(r.tube.id, spec_key(r.tube), r.blank_mm) for r in sol.results.values()]
+    sticks, _ = nest(parts, 6096, 2.4, 6.35)
+    cfg = preset("Generic rotary A, inverse time (G93)", cut_marks=True)
+    text, stats = stick_program(sol, sticks[0], cfg)
+    assert "G93" in text and "mark: ID" in text and "mark: outline" in text
+    lines = text.splitlines()
+    assert lines.count("M7") == lines.count("M9") > 0
+    assert stats["minutes"] > 0 and stats["starts"] > 2
+    cfg2 = preset("No Z axis (fixed torch height)", id_style="stencil")
+    t2, _ = stick_program(sol, sticks[0], cfg2)
+    assert not any(l.startswith(("G0 Z", "G1 Z")) for l in t2.splitlines()) and "stencil" in t2

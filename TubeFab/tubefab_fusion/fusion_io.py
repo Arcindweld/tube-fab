@@ -299,15 +299,39 @@ def apply_cuts(sol, occ_by_id):
     return report
 
 
-def export_cad(sol, occ_by_id, folder):
-    """STEP and IGES of each tube as modelled."""
+def export_cad(sol, occ_by_id, folder, formats=("step", "igs")):
+    """CAD files of each tube as modelled.  Fusion Personal licences block
+    STEP/IGES export through the API; in that case each tube falls back to
+    STL (allowed on every licence) and the restriction is reported."""
     import os
     em = design().exportManager
-    files = []
+    files, notes = [], []
+    blocked = set()
+    makers = {"step": em.createSTEPExportOptions, "igs": em.createIGESExportOptions}
     for tid in sol.order:
+        if tid not in occ_by_id:
+            continue
         comp = occ_by_id[tid].component
-        for ext, maker in (("step", em.createSTEPExportOptions), ("igs", em.createIGESExportOptions)):
+        wrote = False
+        for ext in formats:
+            if ext in blocked:
+                continue
             p = os.path.join(folder, f"{tid}.{ext}")
-            em.execute(maker(p, comp))
+            try:
+                em.execute(makers[ext](p, comp))
+                files.append(p); wrote = True
+            except RuntimeError as e:
+                if "restricted" in str(e).lower():
+                    blocked.add(ext)
+                    notes.append(f"{ext.upper()} export is not allowed on this Fusion licence")
+                else:
+                    raise
+        if not wrote:
+            p = os.path.join(folder, f"{tid}.stl")
+            o = em.createSTLExportOptions(comp.bRepBodies.item(0), p)
+            o.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementHigh
+            em.execute(o)
             files.append(p)
-    return files
+    if blocked:
+        notes.append("STL written instead (as-modelled tubes)")
+    return files, sorted(set(notes))

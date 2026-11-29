@@ -368,6 +368,32 @@ def build_packet(sol, path=None):
         rows.append(["", "", "drop", "", L2(s.drop_mm, u), ""])
     w.table([("Stick", 2, "center"), ("Spec", 9, "left"), ("Part", 4, "left"),
              ("Start in / mm", 6, "right"), ("Length in / mm", 6, "right"), ("", 2, "left")], rows)
+    # ---------------- toolpath preview --------------------------------
+    from . import marks as MK
+    from .gcode import PostConfig, stick_program
+    w.new_page("Toolpaths (developed, per stick)")
+    w.para("Developed cut paths per stick: X along the stick, theta around it. Blue = cuts, "
+           "green = saddle marks, red = slots / wall features. Times are estimates from the "
+           "default post settings.", 7.5)
+    for i, s_ in enumerate(sticks, 1):
+        d = W.Drawing(f"stick {i}")
+        r0 = s_.spec[0] / 2.0
+        C = 2 * math.pi * r0
+        d.poly([(0, 0), (s_.length_mm, 0), (s_.length_mm, C), (0, C)], (0.6, 0.6, 0.6), 0.2,
+               closed=True, layer="REF")
+        for tid, start, L in s_.parts:
+            r = sol.results[tid]
+            dev = MK.developed_marks(r)
+            for layer, col in (("cutpath", (0.05, 0.3, 0.85)), ("outline", (0.1, 0.55, 0.2)),
+                               ("feature", (0.85, 0.1, 0.1))):
+                for pl in dev[layer]:
+                    pts = sorted(pl, key=lambda q: q[1] % (2 * math.pi)) if layer == "cutpath" else pl
+                    d.poly([(start + st_, r0 * (th % (2 * math.pi))) for st_, th in pts], col, 0.3)
+            d.text(start + L / 2, C + 4, tid, 8, align="center")
+        _, stats = stick_program(sol, s_, PostConfig())
+        w.h2(f"Stick {i}: {', '.join(p_[0] for p_ in s_.parts)} - est. {stats['minutes']:.1f} min, "
+             f"{stats['starts']} starts")
+        w.drawing_fit(d, 55.0)
     if path:
         pdf.save(path)
     return pdf, sticks, unplaced

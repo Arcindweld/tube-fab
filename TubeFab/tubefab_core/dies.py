@@ -11,11 +11,9 @@ from dataclasses import dataclass, field, asdict
 
 from .units import mm
 
-MATERIAL_DENSITY_G_CC = {
-    "DOM 1020": 7.87, "DOM 1026": 7.87, "4130 chromoly": 7.85, "25CrMo4": 7.85,
-    "T45": 7.85, "E235": 7.85, "HREW": 7.87, "304 stainless": 7.93,
-    "316 stainless": 7.98, "6061 aluminium": 2.70, "Ti 6Al-4V": 4.43,
-}
+from .presets import MATERIALS
+
+MATERIAL_DENSITY_G_CC = {k: v[0] for k, v in MATERIALS.items()}
 
 
 @dataclass

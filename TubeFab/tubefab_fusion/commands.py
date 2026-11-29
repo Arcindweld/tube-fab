@@ -400,7 +400,10 @@ def export_created(args):
         n = len(files)
         if inp.itemById("cad").value:
             occ_by_id = {t.id: o for o, t in F.tube_occurrences()}
-            n += len(F.export_cad(sol, occ_by_id, folder))
+            cad, notes = F.export_cad(sol, occ_by_id, folder)
+            n += len(cad)
+            if notes:
+                folder += "\n" + "; ".join(notes)
         _report("TubeFab - export", [i for i in sol.issues if i.severity != "info"],
                 f"Wrote {n} files to:\n{folder}\n\nPrint the wrap PDF at 100 % and check the scale bars.")
 

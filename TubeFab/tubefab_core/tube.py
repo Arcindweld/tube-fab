@@ -47,6 +47,11 @@ class Tube:
     material: str = "DOM 1020"
     name: str = ""
     mirror_of: str = ""
+    closed: bool = False               # hoop: first/last points meet at a butt seam
+    feed: str = ""                     # per-tube feed override ("A>B" / "B>A")
+    features: list = field(default_factory=list)  # wall features [{id, mode, loop:[[station_mm, theta_rad]]}]
+    marks: dict = field(default_factory=dict)     # mark layout: id_from ("A"|"B"|"C"), id_offset_mm, id_theta_deg, id_scale
+    hosted: dict = field(default_factory=dict)    # {"A": {"host": id, "station": mm}, "B": ...}
 
     def die_for_bend(self, i, lib):
         if not self.die_ids:
@@ -61,14 +66,18 @@ class Tube:
     def to_dict(self):
         return {"id": self.id, "points": [list(map(float, p)) for p in self.points],
                 "od_mm": self.od_mm, "wall_mm": self.wall_mm, "die_ids": list(self.die_ids),
-                "material": self.material, "name": self.name, "mirror_of": self.mirror_of}
+                "material": self.material, "name": self.name, "mirror_of": self.mirror_of,
+                "closed": self.closed, "feed": self.feed, "features": self.features,
+                "marks": self.marks, "hosted": self.hosted}
 
     @staticmethod
     def from_dict(d):
         return Tube(id=d["id"], points=[V3(*p) for p in d["points"]], od_mm=d["od_mm"],
                     wall_mm=d["wall_mm"], die_ids=list(d.get("die_ids", [])),
                     material=d.get("material", "DOM 1020"), name=d.get("name", ""),
-                    mirror_of=d.get("mirror_of", ""))
+                    mirror_of=d.get("mirror_of", ""), closed=d.get("closed", False),
+                    feed=d.get("feed", ""), features=d.get("features", []),
+                    marks=d.get("marks", {}), hosted=d.get("hosted", {}))
 
 
 @dataclass
@@ -107,6 +116,22 @@ class Straight:
     v0: V3 = None
 
 
+def close_loop(points):
+    """Closed hoop from a cyclic list of apex points.  The seam is put at the
+    middle of the longest leg so both ends are straight and butt square."""
+    pts = [v3(p) for p in points]
+    if (pts[0] - pts[-1]).norm() < 1e-6:
+        pts = pts[:-1]
+    n = len(pts)
+    if n < 3:
+        raise ValueError("a closed hoop needs at least 3 points")
+    k = max(range(n), key=lambda i: (pts[(i + 1) % n] - pts[i]).norm())
+    seam = (pts[k] + pts[(k + 1) % n]) * 0.5
+    ordered = [pts[(k + 1 + i) % n] for i in range(n)]
+    return [seam] + ordered + [seam]
+
+
+
 class TubeGeometry:
     """Solved geometry of one tube (no end cuts)."""
 
@@ -114,6 +139,8 @@ class TubeGeometry:
         self.tube = tube
         self.issues = []
         pts = [v3(p) for p in tube.points]
+        if tube.closed:
+            pts = close_loop(pts)
         pts = self._dedupe(pts)
         if len(pts) < 2:
             raise ValueError(f"tube {tube.id}: needs at least two distinct points")

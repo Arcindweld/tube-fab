@@ -1,6 +1,7 @@
 """Project model and the full solve: joints, assembly order, end cuts,
 blank lengths, bend schedules, marks and the design check.
 """
+import copy
 import json
 import math
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from .dies import DieLibrary, MATERIAL_DENSITY_G_CC
 from .tube import Tube, TubeGeometry, Issue
 from . import cope as C
 from . import bending as B
+from . import edit as E
 
 
 @dataclass
@@ -28,6 +30,12 @@ class Settings:
     feed: str = "auto"                # "auto" | "A>B" | "B>A"
     add_grip_stock: bool = True       # lengthen blanks that are short for the clamp
     job_name: str = "Untitled"
+    tip_relief_mm: float = 0.0        # trim knife-edge cope tails this far below the long point
+    split_crossings: bool = True      # split later tubes where they cross an earlier one
+    host_radius_mm: float = 25.0      # search radius for re-hosting a brace end
+    etch_ids: bool = True             # tube IDs / bend info in mark output
+    etch_scale: float = 1.0           # 0.25 .. 4.0
+    etch_style: str = "single"        # "single" (single-line) | "stencil" (cut-through)
 
     def to_dict(self):
         return dict(self.__dict__)
@@ -48,6 +56,7 @@ class Project:
     settings: Settings = field(default_factory=Settings)
     assembly_order: list = field(default_factory=list)   # tube ids, base first
     plates: list = field(default_factory=list)  # {"tube":id,"end":"A","point":[..],"normal":[..]}
+    joint_overrides: list = field(default_factory=list)  # {"tube","end","kind":"cope|square|miter","hosts":[..]}
 
     def to_json(self):
         return json.dumps({
@@ -55,6 +64,7 @@ class Project:
             "settings": self.settings.to_dict(),
             "assembly_order": self.assembly_order,
             "plates": self.plates,
+            "joint_overrides": self.joint_overrides,
             "tubes": [t.to_dict() for t in self.tubes],
             "die_library": json.loads(self.lib.to_json()),
         }, indent=2)
@@ -67,7 +77,8 @@ class Project:
         return Project(tubes=[Tube.from_dict(t) for t in d["tubes"]], lib=lib,
                        settings=Settings.from_dict(d.get("settings", {})),
                        assembly_order=d.get("assembly_order", []),
-                       plates=d.get("plates", []))
+                       plates=d.get("plates", []),
+                       joint_overrides=d.get("joint_overrides", []))
 
 
 @dataclass
@@ -106,26 +117,110 @@ class Solved:
     def __init__(self, project):
         self.project = project
         self.issues = []
-        self.geoms = {}
-        for t in project.tubes:
-            g = TubeGeometry(t, project.lib)
-            self.geoms[t.id] = g
+        self.splits = []
+        lib, st = project.lib, project.settings
+        tubes = [copy.deepcopy(t) for t in project.tubes]
+        by_id = {t.id: t for t in tubes}
+        # linked mirrors follow their source
+        for t in tubes:
+            if t.mirror_of:
+                src = by_id.get(t.mirror_of.split("|")[0])
+                if src is not None:
+                    E.refresh_mirror(src, t)
+        # hosted brace ends follow their host
+        geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
+        for t in tubes:
+            for end, h in (t.hosted or {}).items():
+                hg = geoms.get(h.get("host"))
+                if hg is None:
+                    alt = E.find_host(geoms, t.points[0 if end == "A" else -1],
+                                      st.host_radius_mm, exclude=(t.id,))
+                    if alt:
+                        h["host"], h["station"] = alt
+                        hg = geoms[alt[0]]
+                        self.issues.append(Issue("warning", "REHOSTED",
+                            f"END {end}: host missing, re-hosted to {alt[0]}", t.id))
+                    else:
+                        self.issues.append(Issue("warning", "HOST_MISSING",
+                            f"END {end}: host {h.get('host')} missing - point kept fixed", t.id))
+                        continue
+                E.resolve_hosted(t, end, hg, h["station"])
+        groups = self._groups(project.assembly_order)
+        self.geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
+        self.joints = detect_joints(self.geoms, st.joint_tol_mm)
+        flat = [i for g in groups for i in g]
+        self.order = assembly_order(self.geoms, self.joints, flat, [])
+        if st.split_crossings:
+            tubes2, self.splits = E.split_crossings(tubes, lib, self.order, st.joint_tol_mm)
+            if self.splits:
+                tubes = tubes2
+                rep_map = dict(self.splits)
+                groups = [[p for i in g for p in rep_map.get(i, [i])] for g in groups]
+                for old, pieces in self.splits:
+                    self.issues.append(Issue("info", "CROSSING_SPLIT",
+                        f"crosses an earlier tube - split into {', '.join(pieces)}", old))
+                self.geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
+                self.joints = detect_joints(self.geoms, st.joint_tol_mm)
+                flat = [i for g in groups for i in g]
+                self.order = assembly_order(self.geoms, self.joints, flat, [])
+        for g in self.geoms.values():
             self.issues.extend(g.issues)
-        self.joints = detect_joints(self.geoms, project.settings.joint_tol_mm)
-        self.order = assembly_order(self.geoms, self.joints, project.assembly_order,
-                                    self.issues)
+        self.tubes = tubes
+        # rank: members of one step share a rank (do not cope to each other)
+        self.rank = {}
+        if groups:
+            for gi, g in enumerate(groups):
+                for i in g:
+                    self.rank[i] = gi
+        n = len(self.rank)
+        for i in self.order:
+            if i not in self.rank:
+                self.rank[i] = n; n += 1
+        self.order = sorted(self.order, key=lambda i: self.rank[i])
+        if project.assembly_order:
+            unknown = [i for g in groups for i in g if i not in self.geoms]
+            for u in unknown:
+                self.issues.append(Issue("warning", "ORDER", f"assembly order names unknown tube {u}"))
         self.results = {}
         self._cuts()
         self._design_check()
 
+    @staticmethod
+    def _groups(order):
+        """'A, B+C, D' style entries -> [[A], [B, C], [D]]."""
+        out = []
+        for e in order:
+            parts = [p.strip() for p in str(e).split("+") if p.strip()]
+            if parts:
+                out.append(parts)
+        return out
+
     # ------------------------------------------------------------------
     def _cuts(self):
         s = self.project.settings
-        rank = {tid: i for i, tid in enumerate(self.order)}
+        rank = self.rank
         cuts = {}
         plates = {(p["tube"], p["end"]): p for p in self.project.plates}
+        overrides = {(o["tube"], o["end"]): o for o in self.project.joint_overrides}
         for tid, g in self.geoms.items():
             for end in ("A", "B"):
+                ov = overrides.get((tid, end))
+                if ov:
+                    kind = ov.get("kind", "cope")
+                    hosts = [h for h in ov.get("hosts", []) if h in self.geoms]
+                    if kind == "square" or not hosts:
+                        cuts[(tid, end)] = C.square_end(g, end)
+                    elif kind == "miter":
+                        h = self.geoms[hosts[0]]
+                        hend = "A" if (h.end_point("A") - g.end_point(end)).norm() < \
+                            (h.end_point("B") - g.end_point(end)).norm() else "B"
+                        cuts[(tid, end)] = C.miter_end(g, end, h, hend, s.fitup_gap_mm)
+                    else:
+                        cut = C.cope_end(g, end, [self.geoms[h] for h in hosts],
+                                         s.fitup_gap_mm, s.cope_profile)
+                        E.tip_relief(cut, s.tip_relief_mm)
+                        cuts[(tid, end)] = cut
+                    continue
                 if (tid, end) in plates:
                     p = plates[(tid, end)]
                     cuts[(tid, end)] = C.plane_end(g, end, p["point"], p["normal"],
@@ -158,6 +253,7 @@ class Solved:
                     continue
                 hosts = [self.geoms[h] for h, how in earlier]
                 cut = C.cope_end(g, end, hosts, s.fitup_gap_mm, s.cope_profile)
+                E.tip_relief(cut, s.tip_relief_mm)
                 if s.tabs and len(hosts) == 1:
                     try:
                         C.add_tab(cut, g, hosts[0], width_mm=s.tab_width_mm,
@@ -171,11 +267,12 @@ class Solved:
                 for sev, code, msg in cut.issues:
                     self.issues.append(Issue(sev, code, msg, tid))
             z_a, z_b = C.blank_extents(ca, cb, g)
+            feed_pref = g.tube.feed or s.feed
             if g.bends:
-                if s.feed == "auto":
+                if feed_pref == "auto":
                     feed, short, rows = B.choose_feed(g, self.project.lib, z_a, z_b)
                 else:
-                    feed = s.feed
+                    feed = feed_pref
                     rows = B.schedule(g, self.project.lib, feed, z_a, z_b)
             else:
                 feed, rows = "-", []
@@ -189,7 +286,7 @@ class Solved:
             res = TubeResult(geom=g, cut_a=ca, cut_b=cb, z_a=z_a - ex_a, z_b=z_b + ex_b,
                              feed=feed, rows=rows, marks=B.bend_marks(g, z_a - ex_a),
                              grip_extra_a_mm=ex_a, grip_extra_b_mm=ex_b,
-                             step=self.order.index(tid) + 1)
+                             step=sorted(set(self.rank.values())).index(self.rank[tid]) + 1)
             self.results[tid] = res
         # landing marks onto hosts
         for tid, res in self.results.items():

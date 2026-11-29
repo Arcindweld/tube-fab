@@ -6,6 +6,7 @@ from . import wraps as W
 from .drawing import layout_full_scale, drawings_to_dxf
 from .packet import build_packet
 from .gcode import PostConfig, stick_program
+from .html_guide import build_guide
 
 
 def _safe(s):
@@ -27,7 +28,7 @@ def template_drawings(sol):
     return ends, lands
 
 
-def export_all(sol, out_dir, post=None, write_gcode=True):
+def export_all(sol, out_dir, post=None, write_gcode=True, gussets=None):
     """Returns dict of written file paths."""
     os.makedirs(out_dir, exist_ok=True)
     st = sol.project.settings
@@ -52,15 +53,31 @@ def export_all(sol, out_dir, post=None, write_gcode=True):
     for units in ("in", "mm"):
         p = os.path.join(out_dir, f"{job}_developed_blanks_{units}.dxf")
         drawings_to_dxf(flats, units).save(p); files[f"blanks_dxf_{units}"] = p
+    p = os.path.join(out_dir, f"{job}_shop_guide.html")
+    build_guide(sol, sticks, p); files["guide"] = p
     if write_gcode:
         post = post or PostConfig()
         gdir = os.path.join(out_dir, "gcode")
         os.makedirs(gdir, exist_ok=True)
+        times = []
         for i, s in enumerate(sticks, 1):
             p = os.path.join(gdir, f"{job}_stick{i:02d}.nc")
+            text, stats = stick_program(sol, s, post, i)
             with open(p, "w", newline="\n") as f:
-                f.write(stick_program(sol, s, post, i))
+                f.write(text)
             files[f"gcode_{i}"] = p
+            times.append((i, stats))
+        p = os.path.join(gdir, "cycle_times.txt")
+        with open(p, "w") as f:
+            for i, stt in times:
+                f.write(f"stick {i:02d}: {stt['minutes']:.1f} min, {stt['starts']} starts, "
+                        f"{stt['path_m']:.2f} m path\n")
+        files["cycle_times"] = p
+    if gussets:
+        from .gusset import gusset_dxf
+        for units in ("in", "mm"):
+            p = os.path.join(out_dir, f"{job}_gussets_{units}.dxf")
+            gusset_dxf(gussets, units).save(p); files[f"gussets_{units}"] = p
     p = os.path.join(out_dir, f"{job}.tubefab.json")
     with open(p, "w", encoding="utf-8") as f:
         f.write(sol.project.to_json())
