@@ -119,6 +119,64 @@ All of these are in the add-in. Each was run live in Fusion, except where marked
 * Licence and automatic-update service: not needed, since you own the code and update it from Git.
 * † Fusion's script channel can't hold an interactive dialog open, so these were checked by clicking through your Fusion UI rather than scripted: every dialog opens, the 3D tube sketch built a tube, Edit Points moved a point with the handle and rebuilt it, Anchors made 26 points, and Show Marks drew the marks.
 
+## Rulebook design guidelines (0.3)
+
+Commands: **Tag Members**, **Rulebook Check**, **Re-run Rulebook Check** (TubeFab panel, and the
+*Rulebook* group of the palette).  The engine lives in `tubefab_core/rules/` and also runs from
+the CLI / tests without Fusion.
+
+Built-in rule packs (numbers and section references only, no rulebook text):
+
+| Pack | Edition read | Confidence |
+|---|---|---|
+| FIA Appendix J 253-8 safety cages (Groups N, A, RGT) | 2020 chapter, which the 2026 Art. 253 refers to | rulebook |
+| FIA Appendix J 283-8 cross-country | 2020 chapter | rulebook |
+| Formula DRIFT PRO, section 2.2 | 2026 V1.1 | rulebook |
+| Formula DRIFT PROSPEC, section 2.2 | 2026 V1.1 | rulebook |
+| SCCA Time Trials Safety Level 3 (cage) and Level 2 (roll bar) | 2026, updated Aug 7 2026 | rulebook |
+| NASA CCR 15.6 roll cage | 2024.0 (newest found) | rulebook |
+| AORC (BITD / UNLTD) Car/Truck TR34 | 2026 | rulebook |
+| NHRA GR 4:10 roll bar / 4:11 full-bodied cage | 2026 | partial (e.t. thresholds and the member-code illustrations were not readable) |
+| Motorsport Australia Schedule J (Type 3) | 2026 | rulebook |
+| Motorsport UK NCR Ch. 7 App. 3 ROPS | 2026 | partial |
+| ARA Rally Technical Rules | 2023 + Bulletin 2024-8, sizes via the Frog Racing summary | partial |
+
+Not built in (no verified text): NASA Rally Sport GRR 3.7, CARS/CRC, FFSA, OMAE, SCCA GCR 9.4.
+
+What is checked, each against the pack's own numbers and with its reference:
+
+* **Materials and sizes**: allowed material families (seamless / DOM / ERW / 4130 / T45 / Docol R8),
+  no alloy-mild mixing where required, tube OD x wall per member class and vehicle weight
+  (weight tables, AORC "one size smaller" secondary tubes, NASA's next-class rule when a hoop
+  has too many bends, NHRA mild vs chromoly walls, FIA imperial equivalents).
+* **Bends**: CLR >= k x OD from the die radius; mandrel / ovality as shop checks.
+* **Required members** by structure option (FIA 253-1/2/3, FD, SCCA, NASA, AORC, MA Type 3),
+  year-gated items (FIA backstay diagonal from 2020, roof reinforcement from 2005), weight-gated
+  items (AORC > 6,000 lb), per-side door bar counts.
+* **Geometry**: main hoop tilt and planarity, front pillar lean, uprights, backstay angle from
+  vertical / included angle / attachment below the hoop top / distance to the upper bend,
+  diagonal end distances (FIA 100 mm, FD 6 in, NASA 12 in) and span (SCCA 50 % / 75 %), bend
+  counts and totals (FD / NASA 4 bends, 180 +/- 10 deg), straight members, door bar height vs the
+  door aperture, door bar angle, verticals, junction distances, windscreen pillar bend and ends,
+  mounting point count, cage extent vs the axles, same-OD rules.
+* **Occupant envelope**: helmet spheres, clearance to tubes (AORC 3 in, FIA 283 80 mm forward of
+  the seat back), hoop top above the helmet (SCCA, NHRA, MA), helmet below the hoop-top line,
+  hoop behind the helmet (NHRA 6 in), harness bar height and shoulder angle (NASA 20 deg).
+* **Mounting plates** from the plate spec you enter (thickness, area, sides, bolts, grade, backing).
+* **Gussets** from the modelled gussets (thickness, leg 2-4 x D, AORC 3 x 3 x 0.125 in).
+* **Checklist** items the model can't show (welding, padding, inspection holes, plating, fluid
+  lines, door aperture A/B/C/E): tick them in the dialog once verified.
+
+Output: verdict **MEETS / INCOMPLETE / NOT COMPLIANT**, compliance % (PASS over all scored
+items), and a TubeFab safety score (70 points from the weighted mandatory checks, 30 for
+reinforcement beyond the minimum - TubeFab's own measure, not a sanctioning-body rating).
+In Fusion: helmet spheres and clearance shells, dashed orange **ghost bars** for missing
+members, failing tubes in red, and an HTML report palette.  On export: `*_rulebook_check.pdf`,
+`.txt`, `.json`, and the same pages at the end of the shop packet.  All lengths in inches and mm.
+
+Roles are guessed from geometry in the vehicle frame (up / forward / driver side, set in the
+dialog) and marked *auto*; set them with **Tag Members** before trusting a result.
+
 ## Verification (run `python -m pytest tests`)
 
 * A published sample (1.5 × .120 tube on a 6.24" CLR die, single 90°) reproduces exactly: start 7.198", arc 9.802", tail 9.000", blank 26.000", and clamp faces at 2.823" (A>B) and 4.625" (B>A).
@@ -138,5 +196,5 @@ All of these are in the add-in. Each was run live in Fusion, except where marked
 
 ## Notes
 
-* This is a manufacturing check only. It is not a structural, sanctioning-body or regulatory certification.
+* The rulebook check measures the model against published numbers. It is not a structural analysis, a homologation or a sanctioning-body certification; the scrutineer has the final word and rulebooks change every season.
 * The CLR, clamp length and wall values in the default dies are generic starting points (`verified: false`). Measure your tooling.

@@ -76,8 +76,8 @@ class Writer:
             self.y -= size + 2.5
         self.y -= 2
 
-    def table(self, cols, rows, size=7.0, widths=None):
-        """cols: list of (header, rel_width, align)."""
+    def table(self, cols, rows, size=7.0, widths=None, cell_color=None):
+        """cols: list of (header, rel_width, align).  cell_color(col, value) -> rgb or None."""
         tw = LETTER[0] - 2 * M
         tot = sum(c[1] for c in cols)
         ws = [tw * c[1] / tot for c in cols]
@@ -103,9 +103,12 @@ class Writer:
                 self.p.rect(M, self.y - rh, tw, rh, fill=True, stroke=False)
             self.p.fill_rgb(0, 0, 0)
             x = M
-            for (h, _, al), w, v in zip(cols, ws, r):
-                self._cell(x, w, str(v), size, al, False)
+            for ci, ((h, _, al), w, v) in enumerate(zip(cols, ws, r)):
+                col = cell_color(ci, v) if cell_color else None
+                self.p.fill_rgb(*(col or (0, 0, 0)))
+                self._cell(x, w, str(v), size, al, bool(col))
                 x += w
+            self.p.fill_rgb(0, 0, 0)
             self.y -= rh
         self.p.stroke_rgb(0.6, 0.6, 0.6); self.p.width(0.4)
         self.p.line(M, self.y, M + tw, self.y)
@@ -170,7 +173,8 @@ def _end_desc(cut, units):
     return "Plate"
 
 
-def build_packet(sol, path=None):
+def build_packet(sol, path=None, rulebook=None):
+    """rulebook: a rules.engine.Report to append as compliance pages (optional)."""
     proj = sol.project
     st = proj.settings
     u = st.units
@@ -394,6 +398,10 @@ def build_packet(sol, path=None):
         w.h2(f"Stick {i}: {', '.join(p_[0] for p_ in s_.parts)} - est. {stats['minutes']:.1f} min, "
              f"{stats['starts']} starts")
         w.drawing_fit(d, 55.0)
+    # ---------------- rulebook compliance ------------------------------
+    if rulebook is not None:
+        from .rules.report import add_compliance_pages
+        add_compliance_pages(w, rulebook)
     if path:
         pdf.save(path)
     return pdf, sticks, unplaced

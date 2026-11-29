@@ -30,6 +30,8 @@ MATERIALS = {
     "CREW 1020": (7.87, "ASTM A513 Type 2"),
     "4130 chromoly": (7.85, "AISI 4130 N"),
     "25CrMo4": (7.85, "EN 10297 / FIA cage"),
+    "Docol R8": (7.85, "SSAB Docol R8 (EN 10305-1)"),
+    "CDS 1026 seamless": (7.87, "cold drawn seamless (ASTM A519)"),
     "T45": (7.85, "BS T45"),
     "E235": (7.85, "EN 10305"),
     "E355": (7.85, "EN 10305"),

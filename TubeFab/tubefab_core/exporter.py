@@ -34,8 +34,24 @@ def export_all(sol, out_dir, post=None, write_gcode=True, gussets=None):
     st = sol.project.settings
     job = _safe(st.job_name)
     files = {}
+    rep = None
+    if (sol.project.rules or {}).get("pack"):
+        from .rules import evaluate, report_text
+        from .rules.report import build_compliance_pdf
+        import json as _json
+        rep = evaluate(sol.project, sol.project.rules, gussets)
+        p = os.path.join(out_dir, f"{job}_rulebook_check.pdf")
+        build_compliance_pdf(rep, p, st.job_name); files["rulebook_pdf"] = p
+        p = os.path.join(out_dir, f"{job}_rulebook_check.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(report_text(rep))
+        files["rulebook_txt"] = p
+        p = os.path.join(out_dir, f"{job}_rulebook_check.json")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(_json.dumps(rep.to_dict(), indent=1))
+        files["rulebook_json"] = p
     p = os.path.join(out_dir, f"{job}_shop_packet.pdf")
-    _, sticks, unplaced = build_packet(sol, p)
+    _, sticks, unplaced = build_packet(sol, p, rulebook=rep)
     files["packet"] = p
     ends, lands = template_drawings(sol)
     drawings = ends + lands

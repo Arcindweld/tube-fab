@@ -190,7 +190,8 @@ def _load_attr(name, default):
 def current_project(lib):
     tubes = [t for _, t in tube_occurrences()]
     return Project(tubes=tubes, lib=lib, settings=load_settings(), assembly_order=load_order(),
-                   plates=_load_attr("plates", []), joint_overrides=_load_attr("overrides", []))
+                   plates=_load_attr("plates", []), joint_overrides=_load_attr("overrides", []),
+                   rules=_load_attr("rules", {}))
 
 
 # ---------------------------------------------------------------------------

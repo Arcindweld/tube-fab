@@ -52,6 +52,7 @@ class Tube:
     features: list = field(default_factory=list)  # wall features [{id, mode, loop:[[station_mm, theta_rad]]}]
     marks: dict = field(default_factory=dict)     # mark layout: id_from ("A"|"B"|"C"), id_offset_mm, id_theta_deg, id_scale
     hosted: dict = field(default_factory=dict)    # {"A": {"host": id, "station": mm}, "B": ...}
+    role: str = ""                     # cage member role (rules.roles.ROLES); "" = auto
 
     def die_for_bend(self, i, lib):
         if not self.die_ids:
@@ -68,7 +69,7 @@ class Tube:
                 "od_mm": self.od_mm, "wall_mm": self.wall_mm, "die_ids": list(self.die_ids),
                 "material": self.material, "name": self.name, "mirror_of": self.mirror_of,
                 "closed": self.closed, "feed": self.feed, "features": self.features,
-                "marks": self.marks, "hosted": self.hosted}
+                "marks": self.marks, "hosted": self.hosted, "role": self.role}
 
     @staticmethod
     def from_dict(d):
@@ -77,7 +78,8 @@ class Tube:
                     material=d.get("material", "DOM 1020"), name=d.get("name", ""),
                     mirror_of=d.get("mirror_of", ""), closed=d.get("closed", False),
                     feed=d.get("feed", ""), features=d.get("features", []),
-                    marks=d.get("marks", {}), hosted=d.get("hosted", {}))
+                    marks=d.get("marks", {}), hosted=d.get("hosted", {}),
+                    role=d.get("role", ""))
 
 
 @dataclass

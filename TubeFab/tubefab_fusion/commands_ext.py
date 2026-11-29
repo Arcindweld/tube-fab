@@ -908,6 +908,8 @@ WORKFLOW = [
                 ("TubeFab_Plate", "Tube to plate"), ("TubeFab_Gusset", "Gussets")]),
     ("Mark", [("TubeFab_Marks", "Show marks"), ("TubeFab_Layout", "Mark layout + wall features"),
               ("TubeFab_Diagnose", "Diagnose body")]),
+    ("Rulebook", [("TubeFab_Roles", "Tag members (roles)"), ("TubeFab_Rules", "Rulebook check"),
+                  ("TubeFab_RulesReport", "Re-run check")]),
     ("Output", [("TubeFab_Export", "Export shop files"), ("TubeFab_Import", "Import project")]),
 ]
 
@@ -1017,3 +1019,6 @@ EXT_COMMANDS = [
     ("TubeFab_Scan", "Scan References", "Ball targets and tube sections from scans", "tube", scan_created),
     ("TubeFab_Import", "Import Project", "Open a .tubefab.json project", "export", import_created),
 ]
+
+from .commands_rules import RULE_COMMANDS  # noqa: E402
+EXT_COMMANDS += RULE_COMMANDS

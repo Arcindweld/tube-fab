@@ -58,6 +58,7 @@ class Project:
     assembly_order: list = field(default_factory=list)   # tube ids, base first
     plates: list = field(default_factory=list)  # {"tube":id,"end":"A","point":[..],"normal":[..]}
     joint_overrides: list = field(default_factory=list)  # {"tube","end","kind":"cope|square|miter","hosts":[..]}
+    rules: dict = field(default_factory=dict)   # rulebook check: pack + vehicle data (rules.engine)
 
     def to_json(self):
         return json.dumps({
@@ -66,6 +67,7 @@ class Project:
             "assembly_order": self.assembly_order,
             "plates": self.plates,
             "joint_overrides": self.joint_overrides,
+            "rules": self.rules,
             "tubes": [t.to_dict() for t in self.tubes],
             "die_library": json.loads(self.lib.to_json()),
         }, indent=2)
@@ -79,7 +81,8 @@ class Project:
                        settings=Settings.from_dict(d.get("settings", {})),
                        assembly_order=d.get("assembly_order", []),
                        plates=d.get("plates", []),
-                       joint_overrides=d.get("joint_overrides", []))
+                       joint_overrides=d.get("joint_overrides", []),
+                       rules=d.get("rules", {}))
 
 
 @dataclass

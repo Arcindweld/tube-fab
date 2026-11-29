@@ -48,7 +48,7 @@ def test_import_and_register(fake_adsk):
     from TubeFab.tubefab_fusion import commands
     entry.run(None)
     from TubeFab.tubefab_fusion.commands_ext import EXT_COMMANDS
-    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 22
+    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 25
     entry.stop(None)
     assert commands.HANDLERS == []
 
@@ -96,3 +96,21 @@ def test_build_tube_path_is_connected(fake_adsk):
         assert d == pytest.approx(b.radius, abs=1e-6)
     pin = occ.component.features.pipeFeatures.createInput.return_value
     assert pin.sectionThickness is not None
+
+
+def test_rules_commands_build_inputs(fake_adsk):
+    """Run the rulebook command-created handlers against the mocked API."""
+    from TubeFab.tubefab_fusion import commands_rules as CR
+    from TubeFab.tubefab_fusion import fusion_io as F
+    F._load_attr = lambda name, default: default
+    args = mock.MagicMock()
+    CR.rules_created(args)
+    CR.roles_created(args)
+    CR.report_created(args)
+    from TubeFab.tubefab_core.rules import evaluate
+    import sys as _s, os as _o
+    _s.path.insert(0, _o.path.dirname(__file__))
+    from sample_cage import cage_project
+    rep = evaluate(cage_project())
+    html = CR.report_html(rep)
+    assert "NOT COMPLIANT" in html and "253-8.3.3" in html
