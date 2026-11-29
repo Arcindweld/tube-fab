@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "7d2f4c1e-8a35-4b7e-9c60-2f1b5e9a4d31",
+  "author": "",
+  "description": {
+    "": "TubeFab: design, cope, bend and prepare round tube for cutting (roll cages, chassis, frames)."
+  },
+  "version": "0.1.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}
