@@ -182,9 +182,15 @@ def save_order(order):
     design().attributes.add(GROUP, "order", json.dumps(order))
 
 
+def _load_attr(name, default):
+    a = design().attributes.itemByName(GROUP, name)
+    return json.loads(a.value) if a else default
+
+
 def current_project(lib):
     tubes = [t for _, t in tube_occurrences()]
-    return Project(tubes=tubes, lib=lib, settings=load_settings(), assembly_order=load_order())
+    return Project(tubes=tubes, lib=lib, settings=load_settings(), assembly_order=load_order(),
+                   plates=_load_attr("plates", []), joint_overrides=_load_attr("overrides", []))
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +338,6 @@ def export_cad(sol, occ_by_id, folder, formats=("step", "igs")):
             o.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementHigh
             em.execute(o)
             files.append(p)
-    if blocked:
-        notes.append("STL written instead (as-modelled tubes)")
+    if blocked and any(f.endswith(".stl") for f in files):
+        notes.append("STL written instead where no CAD format was allowed")
     return files, sorted(set(notes))

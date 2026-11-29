@@ -130,3 +130,27 @@ def test_surface_points_and_landing_3d():
         assert d == pytest.approx(rl.tube.od_mm / 2, abs=0.05)
     m3 = MK.marks_3d(mh)
     assert m3["outline"] and m3["bend"] and m3["id"]
+
+
+def test_solve_with_v3_points_and_deepcopy():
+    import copy, pickle
+    v = V3(1, 2, 3)
+    assert copy.deepcopy(v) == v and pickle.loads(pickle.dumps(v)) == v
+    proj = sample_project()
+    for t in proj.tubes:
+        t.points = [V3(*p) for p in t.points]
+    sol = solve(proj)
+    assert len(sol.results) == 5
+
+
+def test_hosted_chain_resolves_in_one_solve():
+    proj = sample_project()
+    s0 = solve(proj)
+    by = {t.id: t for t in proj.tubes}
+    st_rl, _ = E.host_station(s0.geoms["MH"], s0.geoms["RL"].end_point("A"))
+    st_xb, _ = E.host_station(s0.geoms["RL"], s0.geoms["XB"].end_point("A"))
+    by["RL"].hosted = {"A": {"host": "MH", "station": st_rl + 100}}
+    by["XB"].hosted = {"A": {"host": "RL", "station": st_xb}}
+    s1 = solve(proj)
+    assert s1.geoms["RL"].locate(s1.geoms["XB"].end_point("A"))["dist"] < 1e-6
+    assert (s1.geoms["XB"].end_point("A") - s0.geoms["XB"].end_point("A")).norm() > 1.0

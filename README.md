@@ -4,7 +4,7 @@ A Fusion add-in for round-tube work like roll cages, chassis and frames. You des
 
 All the engineering math is plain Python with no dependencies (`TubeFab/tubefab_core`). The same engine runs inside Fusion and from the command line (`tools/tubefab_cli.py`). Every drawing and table shows **inches and millimetres**.
 
-> **Status 0.1.0: first build.** The core engine is tested against independent hand calculations (32 tests, see *Verification*). The Fusion UI layer is checked against the Autodesk API docs and a mocked API, but it **has not been run inside Fusion yet**. Do the first-run checklist below before you trust it on a real job.
+> **Status 0.2.0.** The core engine is tested against independent hand calculations (32 tests, see *Verification*). It has been run live in Fusion (build 2706.1.17): tubes, copes, tabs/slots, gussets, edits, mirrors, point connections, extraction, wall features, scan fits, import and every export. Cut fits measured 0.000 mm gap with no interference.
 
 ---
 
@@ -59,44 +59,65 @@ The die library is saved to `%APPDATA%\TubeFab\dies.json`. It starts with **gene
 4. Measure each leg from the sawn end to the apex. For a 90° bend on a flat table, that is the end to the far outside of the other leg, minus OD/2.
 5. Enter the numbers and tick *Apply calibration*. TubeFab solves *k* (stock consumed by the bend ÷ geometric arc), stores the released CLR, and adds the (dial, measured) springback point. Two or more test bends at different angles give a linear springback fit.
 
-## Feature coverage
+## Feature coverage (0.2)
 
-Done in 0.1:
+All of these are in the add-in. Each was run live in Fusion, except where marked †.
 
-* Tubes from points and from sketch-line wireframes (junctions split members)
-* Die library: nominal and calibrated CLR, springback, k, rotation offset, mandrel elbows
-* Guided calibration
-* Design check: bend fit, grip and tail, max angle, die OD match, copes reaching into bends, landings on bends, stock fit
-* Copes: single, multi-host clusters, offset joints, fit-up gap, radial "fit" profile
-* Assembly-order coping and miter corners
-* Hole-saw notcher settings
-* Tab-and-slot (in the outputs; not modelled in Fusion yet)
-* Saddle and landing marks
-* Bend and clamp references
-* LRA/YBC tables and XYZ apex table
-* Shop packet, 1:1 wraps and landing templates
-* DXF (wraps and developed blanks)
-* Nesting on stock
-* Rotary G-code (generic post)
-* STEP/IGES as modelled
-* Project file and standalone CLI
+**Design and revision**
+* Guided workflow palette, with a live status line.
+* 3D Tube Sketch. Enter points as typed, relative (`@dx,dy,dz`) or 2D in a working plane (press W to cycle the plane), or pick them on the model. Also does axis locks, closed hoops, mirrored twins and live preview.
+* Place Points: by X/Y/Z offsets from a reference (optionally mirrored), or along a tube a set distance from either end, through bends.
+* Tubes from sketch lines: a whole wireframe becomes tubes, and junctions split the members.
+* Tube through points (closed hoops supported).
+* Extract centrelines from tube bodies. Reconcile imported tubes into TubeFab tubes using a matching die, or a draft die it creates for you.
+* Edit Points / Update from points, with the drag handle (triad) or typed coordinates. Joints that share the point move too, in one Undo.
+* Point connections: a brace end is tied to its host and slides along it, around bends too, or to a typed distance. It can re-host itself or stay fixed if the host is deleted. Connections are captured automatically.
+* Linked mirrored tubes (about the XZ, YZ or XY origin plane), plus Update Assembly.
+* Tube anchors: snap points at the ends, bend tangents, bend midpoints and apexes.
+* Driving points shown in the viewport.
+* Scan references: ball-target sphere fit on scan meshes, and round or square section centres.
+* 32 OD × wall presets. Materials include E235/E355, 25CrMo4, T45, DOM, 4130, 304/316/321 stainless, 6061/6063 aluminium and titanium.
 
-Planned next:
+**Tooling and checks**
+* Die library with calibration: nominal and released CLR, springback (linear fit), stock-consumption k, a signed rotation offset, start-mark offset and mandrel elbows.
+* Guided one-bend calibration.
+* Linked die dimensions: saving a die rebuilds the tubes that use it.
+* Change tube die, per bend or for the whole tube.
+* Design check: bend fit, grip/tail, max angle, die OD, copes reaching into bends, landings on bends, stock fit, order conflicts and crossings.
+* Diagnose Body: what TubeFab recognises in a body, and whether the model matches its definition.
 
-* Linked mirrored tubes
-* Editing points and "update assembly from points" with the gizmo
-* Hosted brace ends that slide along a host
-* Tube anchors
-* Extract centrelines from imported tube bodies
-* Scan references (ball targets, tube sections)
-* Live viewport marks (custom graphics)
-* Tube ID and bend-info etching
-* Wall-feature routing
-* Tube-to-plate UI
-* Gussets
-* Developed STEP
-* HTML shop guide
-* 3D torch preview
+**Coping and joints**
+* Cope against single tubes or clusters (multi-cope), including offset joints.
+* Radial no-interference "fit" profile, fit-up gap, tip relief.
+* Assembly-order coping, with step groups (`A, B+C, D`). Re-running replaces the previous cuts.
+* Miters at two-tube corners.
+* Crossing members split into pieces.
+* Joint override: choose "fit against" and "tubes to cut" per joint.
+* Tab-and-slot: tabs are kept on the branch and slots are cut in the host. Auto reach and clearance.
+* Tube-to-plate trim, or an opening cut in the plate.
+* Gussets: taco (lipped), flat (optionally scalloped) and pillar. Preview geometry plus flat-pattern DXF with the bend line.
+
+**Marks**
+* Live viewport marks, with layers for saddle outlines, clamp references, bend start/end, IDs and bend info, the T0 datum, wall features and cut paths.
+* Per-tube mark layout: feed direction, part-number position (from END A, END B or centre), rotation and text scale (25–400 %).
+* Single-line or stencil (cut-through) etching.
+* Wall features: holes and slots modelled in the tube wall are recognised, and each is set to cut, mark or skip in the outputs.
+
+**Outputs**
+* Shop packet PDF: cut list, tube cards, LRA/YBC tables, XYZ apex table, stock layout, and developed toolpath previews with cycle times.
+* 1:1 wrap PDF (tiled when too big for a sheet), with landing strips and slots.
+* DXF in inches and mm for wraps, developed blanks and gussets.
+* STEP per tube as modelled. IGES is blocked on Fusion Personal; STL is used if no CAD format is allowed.
+* Developed (straight) blanks as STEP, with the real end cuts.
+* Offline HTML shop guide: drawings, steps, assembly order, a progress checklist and notes saved in the browser, phone layout.
+* Stock nesting with kerf, end trim and spacing.
+* Rotary G-code from post presets (A axis, G93 inverse time, wrapped Y, no-Z). Includes marking operations, stencil IDs, wall features, slots, kerf compensation, lead-ins and a cycle-time estimate.
+* Project export and import (`.tubefab.json`), and a standalone CLI.
+
+**Not replicated**
+* TubePro `.zx` export: proprietary format with no public spec. Send me a sample `.zx` and the TubePro version to build it.
+* Licence and automatic-update service: not needed, since you own the code and update it from Git.
+* † Fusion's script channel can't hold an interactive dialog open, so these were checked by clicking through your Fusion UI rather than scripted: every dialog opens, the 3D tube sketch built a tube, Edit Points moved a point with the handle and rebuilt it, Anchors made 26 points, and Show Marks drew the marks.
 
 ## Verification (run `python -m pytest tests`)
 

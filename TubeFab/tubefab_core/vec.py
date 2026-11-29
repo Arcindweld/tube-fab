@@ -17,6 +17,15 @@ class V3(tuple):
     y = property(lambda s: s[1])
     z = property(lambda s: s[2])
 
+    def __reduce__(self):            # copy / deepcopy / pickle
+        return (V3, (self[0], self[1], self[2]))
+
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self                  # immutable
+
     def __add__(self, o):
         return V3(self[0] + o[0], self[1] + o[1], self[2] + o[2])
 

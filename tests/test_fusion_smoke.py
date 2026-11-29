@@ -19,6 +19,8 @@ def make_adsk():
     core.CommandCreatedEventHandler = Handler
     core.CommandEventHandler = Handler
     core.InputChangedEventHandler = Handler
+    core.KeyboardEventHandler = Handler
+    core.HTMLEventHandler = Handler
     for n in ("SketchLine", "SketchPoint", "ConstructionPoint", "BRepVertex", "BRepEdge"):
         setattr(fusion, n, type(n, (), {}))
     adsk.core, adsk.fusion = core, fusion
@@ -45,7 +47,8 @@ def test_import_and_register(fake_adsk):
     entry = importlib.import_module("TubeFab.TubeFab")
     from TubeFab.tubefab_fusion import commands
     entry.run(None)
-    assert len(commands.HANDLERS) == 4
+    from TubeFab.tubefab_fusion.commands_ext import EXT_COMMANDS
+    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 22
     entry.stop(None)
     assert commands.HANDLERS == []
 

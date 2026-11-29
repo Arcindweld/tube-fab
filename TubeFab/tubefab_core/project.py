@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from .dies import DieLibrary, MATERIAL_DENSITY_G_CC
 from .tube import Tube, TubeGeometry, Issue
+from .vec import v3
 from . import cope as C
 from . import bending as B
 from . import edit as E
@@ -121,30 +122,44 @@ class Solved:
         lib, st = project.lib, project.settings
         tubes = [copy.deepcopy(t) for t in project.tubes]
         by_id = {t.id: t for t in tubes}
+        # hosted brace ends follow their host; chains (brace on brace on hoop)
+        # are resolved by repeating until nothing moves
+        geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
+        warned = set()
+        for _pass in range(8):
+            moved_any = False
+            for t in tubes:
+                for end, h in (t.hosted or {}).items():
+                    hg = geoms.get(h.get("host"))
+                    if hg is None:
+                        alt = E.find_host(geoms, t.points[0 if end == "A" else -1],
+                                          st.host_radius_mm, exclude=(t.id,))
+                        if alt and not h.get("fixed_if_missing"):
+                            h["host"], h["station"] = alt
+                            hg = geoms[alt[0]]
+                            if (t.id, end) not in warned:
+                                self.issues.append(Issue("warning", "REHOSTED",
+                                    f"END {end}: host missing, re-hosted to {alt[0]}", t.id))
+                                warned.add((t.id, end))
+                        else:
+                            if (t.id, end) not in warned:
+                                self.issues.append(Issue("warning", "HOST_MISSING",
+                                    f"END {end}: host {h.get('host')} missing - point kept fixed", t.id))
+                                warned.add((t.id, end))
+                            continue
+                    old = v3(t.points[0 if end == "A" else -1])
+                    new = E.resolve_hosted(t, end, hg, h["station"])
+                    if (new - old).norm() > 1e-6:
+                        moved_any = True
+                        geoms[t.id] = TubeGeometry(t, lib)
+            if not moved_any:
+                break
         # linked mirrors follow their source
         for t in tubes:
             if t.mirror_of:
                 src = by_id.get(t.mirror_of.split("|")[0])
                 if src is not None:
                     E.refresh_mirror(src, t)
-        # hosted brace ends follow their host
-        geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
-        for t in tubes:
-            for end, h in (t.hosted or {}).items():
-                hg = geoms.get(h.get("host"))
-                if hg is None:
-                    alt = E.find_host(geoms, t.points[0 if end == "A" else -1],
-                                      st.host_radius_mm, exclude=(t.id,))
-                    if alt:
-                        h["host"], h["station"] = alt
-                        hg = geoms[alt[0]]
-                        self.issues.append(Issue("warning", "REHOSTED",
-                            f"END {end}: host missing, re-hosted to {alt[0]}", t.id))
-                    else:
-                        self.issues.append(Issue("warning", "HOST_MISSING",
-                            f"END {end}: host {h.get('host')} missing - point kept fixed", t.id))
-                        continue
-                E.resolve_hosted(t, end, hg, h["station"])
         groups = self._groups(project.assembly_order)
         self.geoms = {t.id: TubeGeometry(t, lib) for t in tubes}
         self.joints = detect_joints(self.geoms, st.joint_tol_mm)

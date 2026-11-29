@@ -211,6 +211,7 @@ def dies_created(args):
     inp.addBoolValueInput("verified", "Values measured / verified", True, "", False)
     inp.addBoolValueInput("default", "Make default die", True, "", False)
     inp.addBoolValueInput("delete", "Delete this die", True, "", False)
+    inp.addBoolValueInput("relink", "Rebuild tubes that use this die", True, "", True)
     g = inp.addGroupCommandInput("cal", "Guided calibration (one test bend)")
     gi = g.children
     gi.addBoolValueInput("cal_on", "Apply calibration on OK", True, "", False)
@@ -294,6 +295,15 @@ def dies_created(args):
         if inp.itemById("default").value:
             lib2.default_id = d.id
         lib2.save(lib_path())
+        if inp.itemById("relink").value and old:
+            try:
+                from . import fusion_ext as X
+                users = [t.id for _, t in F.tube_occurrences() if d.id in (t.die_ids or [])]
+                if users:
+                    _, rebuilt = X.update_assembly(lib2, set(users))
+                    msg += f"\nRebuilt linked tubes: {', '.join(rebuilt)}"
+            except RuntimeError:
+                pass            # no design open
         ui().messageBox(msg + f"\n\nLibrary: {lib_path()}", "TubeFab - die library")
 
     _hook(cmd, execute, changed)
@@ -319,7 +329,9 @@ def cope_created(args):
     _dropdown(inp, "profile", "Cope profile", ["fit (no interference)", "od (outside only)"],
               "fit (no interference)" if s.cope_profile == "fit" else "od (outside only)")
     inp.addBoolValueInput("miter", "Miter two-tube corners", True, "", s.miter_corners)
-    inp.addBoolValueInput("tabs", "Tabs & slots (in outputs)", True, "", s.tabs)
+    inp.addBoolValueInput("tabs", "Tabs & slots", True, "", s.tabs)
+    _len(inp, "relief", "Tip relief (0 = off)", s.tip_relief_mm)
+    inp.addBoolValueInput("split", "Split crossing members", True, "", s.split_crossings)
     _len(inp, "tabw", "Tab width", s.tab_width_mm)
     _dropdown(inp, "feed", "Bend feed", ["auto", "A>B", "B>A"], s.feed)
     inp.addBoolValueInput("apply", "Cut the tubes in the model", True, "", True)
@@ -334,6 +346,8 @@ def cope_created(args):
         st.tabs = inp.itemById("tabs").value
         st.tab_width_mm = _mm(inp, "tabw")
         st.feed = _sel(inp, "feed")
+        st.tip_relief_mm = _mm(inp, "relief")
+        st.split_crossings = inp.itemById("split").value
         order = [x.strip() for x in inp.itemById("order").value.split(",") if x.strip()]
         proj2.assembly_order = order
         F.save_settings(st)
@@ -341,11 +355,12 @@ def cope_created(args):
         sol = solve(proj2)
         extra = f"Assembly order: {', '.join(sol.order)}"
         if inp.itemById("apply").value:
-            occ_by_id = {t.id: o for o, t in F.tube_occurrences()}
-            done = F.apply_cuts(sol, occ_by_id)
+            from . import fusion_ext as X
+            X.capture_hosts(sol)
+            done = X.apply_cuts_ext(sol, lib2)
             extra += f"\nCut in model: {', '.join(done) or 'none'}"
             if st.tabs:
-                extra += "\nTabs/slots are written to the outputs (not modelled)."
+                extra += "\nTabs kept on the branches and slots cut in the hosts."
         _report("TubeFab - design check", sol.issues, extra)
 
     _hook(cmd, execute)
@@ -369,6 +384,9 @@ def export_created(args):
     g = inp.addGroupCommandInput("cam", "Rotary G-code (generic post - verify on scrap)")
     gi = g.children
     gi.addBoolValueInput("gcode", "Write G-code", True, "", False)
+    from ..tubefab_core.gcode import POSTS
+    _dropdown(gi, "post", "Post", list(POSTS))
+    gi.addBoolValueInput("marks", "Marking operations (IDs, saddles, bend ticks)", True, "", False)
     _dropdown(gi, "rot", "Rotary axis", ["A (degrees)", "Y (wrapped distance)"])
     _dropdown(gi, "gunits", "Machine units", ["mm", "in"])
     gi.addValueInput("feedrate", "Cut feed (units/min)", "", adsk.core.ValueInput.createByReal(2000))
@@ -392,15 +410,21 @@ def export_created(args):
         st.end_trim_mm = _mm(inp, "trim")
         F.save_settings(st)
         sol = solve(proj)
-        post = PostConfig(units=_sel(inp, "gunits"),
-                          rotary="A" if _sel(inp, "rot").startswith("A") else "Y",
-                          feed=inp.itemById("feedrate").value, kerf=inp.itemById("kerfc").value,
-                          use_z=inp.itemById("usez").value, inverse_time=inp.itemById("g93").value)
-        files = export_all(sol, folder, post, write_gcode=inp.itemById("gcode").value)
+        from ..tubefab_core.gcode import preset
+        post = preset(_sel(inp, "post"), units=_sel(inp, "gunits"),
+                      rotary="A" if _sel(inp, "rot").startswith("A") else "Y",
+                      feed=inp.itemById("feedrate").value, kerf=inp.itemById("kerfc").value,
+                      use_z=inp.itemById("usez").value, inverse_time=inp.itemById("g93").value,
+                      cut_marks=inp.itemById("marks").value, id_style=st.etch_style,
+                      id_scale=st.etch_scale)
+        from . import fusion_ext as X
+        files = export_all(sol, folder, post, write_gcode=inp.itemById("gcode").value,
+                           gussets=X.stored_gussets())
         n = len(files)
         if inp.itemById("cad").value:
             occ_by_id = {t.id: o for o, t in F.tube_occurrences()}
             cad, notes = F.export_cad(sol, occ_by_id, folder)
+            cad += export_developed(sol, folder)
             n += len(cad)
             if notes:
                 folder += "\n" + "; ".join(notes)
@@ -410,6 +434,42 @@ def export_created(args):
     _hook(cmd, execute)
 
 
+def export_developed(sol, folder):
+    """Developed (straight) blanks as STEP (one temporary component each),
+    falling back to STL where the licence blocks STEP."""
+    from . import fusion_ext as X
+    des = F.design()
+    em = des.exportManager
+    root = des.rootComponent
+    parametric = des.designType == adsk.fusion.DesignTypes.ParametricDesignType
+    files = []
+    for tid in sol.order:
+        occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+        try:
+            comp = occ.component
+            comp.name = f"{tid} developed (temporary)"
+            b = X.developed_body(sol.results[tid], sol)
+            if parametric:
+                bf = comp.features.baseFeatures.add(); bf.startEdit()
+                comp.bRepBodies.add(b, bf); bf.finishEdit()
+                body = bf.bodies.item(0)
+            else:
+                body = comp.bRepBodies.add(b)
+            body.name = f"{tid} developed"
+            p = os.path.join(folder, f"{tid}_developed.step")
+            try:
+                em.execute(em.createSTEPExportOptions(p, comp))
+            except RuntimeError:
+                p = os.path.join(folder, f"{tid}_developed.stl")
+                o = em.createSTLExportOptions(body, p)
+                o.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementHigh
+                em.execute(o)
+            files.append(p)
+        finally:
+            occ.deleteMe()
+    return files
+
+
 # ===========================================================================
 # registration
 # ===========================================================================
@@ -417,17 +477,21 @@ def export_created(args):
 COMMANDS = [
     ("TubeFab_Tube", "Tube from Lines / Points", "Build walled round tubes on your dies", "tube", tube_created),
     ("TubeFab_Dies", "Die Library", "Dies, springback and guided calibration", "dies", dies_created),
-    ("TubeFab_Cope", "Cope, Check & Order", "Assembly order, copes/miters and design check", "cope", cope_created),
+    ("TubeFab_Cope", "Cope, Check and Order", "Assembly order, copes/miters and design check", "cope", cope_created),
     ("TubeFab_Export", "Export Shop Files", "Packet, 1:1 wraps, DXF, G-code, STEP/IGES", "export", export_created),
 ]
 
 
 def start():
+    from .commands_ext import EXT_COMMANDS
     u = ui()
     ws = u.workspaces.itemById("FusionSolidEnvironment")
     tab = ws.toolbarTabs.itemById("SolidTab")
     panel = tab.toolbarPanels.itemById(PANEL_ID) or tab.toolbarPanels.add(PANEL_ID, "TubeFab")
-    for cid, name, tip, icon, fn in COMMANDS:
+    for cid, name, tip, icon, fn in COMMANDS + EXT_COMMANDS:
+        old_ctrl = panel.controls.itemById(cid)
+        if old_ctrl:
+            old_ctrl.deleteMe()        # left over from a previous run / crash
         cd = u.commandDefinitions.itemById(cid)
         if cd:
             cd.deleteMe()
@@ -437,15 +501,19 @@ def start():
         cd.commandCreated.add(h)
         HANDLERS.append(h)
         ctrl = panel.controls.addCommand(cd)
-        ctrl.isPromoted = True
+        ctrl.isPromoted = cid in ("TubeFab_Palette", "TubeFab_Tube", "TubeFab_Cope", "TubeFab_Export")
 
 
 def stop():
+    from .commands_ext import EXT_COMMANDS, PALETTE_ID
     u = ui()
+    pal = u.palettes.itemById(PALETTE_ID)
+    if pal:
+        pal.deleteMe()
     ws = u.workspaces.itemById("FusionSolidEnvironment")
     tab = ws.toolbarTabs.itemById("SolidTab")
     panel = tab.toolbarPanels.itemById(PANEL_ID)
-    for cid, *_ in COMMANDS:
+    for cid, *_ in COMMANDS + EXT_COMMANDS:
         if panel:
             c = panel.controls.itemById(cid)
             if c:
