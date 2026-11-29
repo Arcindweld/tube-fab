@@ -121,6 +121,9 @@ FIA_253 = {
     "title": "Appendix J Art. 253-8 safety cages (Groups N, A, RGT)",
     "edition": "2020 (WMSC 09.10.2020); 2026 Art. 253 refers to it", "source": FIA_URL,
     "confidence": "rulebook", "scope": "cage", "units": "mm",
+    "note": "Homologation-year gates used here - backstay diagonal from 2020, roof reinforcement "
+            "from 2005, two gussets per listed junction from 2007 - should be confirmed against "
+            "253-8.3.2.1 for your car's homologation date.",
     "weight_basis": "not weight based",
     "materials": {"allowed": [MILD_SEAMLESS], "homologated_extra": [ALLOY_4130, ALLOY_T45],
                   "ref": "253-8.3.3", "spec": "cold drawn seamless unalloyed carbon steel, "
