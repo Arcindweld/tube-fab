@@ -74,10 +74,11 @@ class Report:
     counts: dict
     notes: list
 
-    def failing_tubes(self):
+    def failing_tubes(self, exclude=()):
+        """Tubes named by FAIL checks (checks whose id starts with an `exclude` prefix skipped)."""
         out = set()
         for c in self.checks:
-            if c.status == "FAIL":
+            if c.status == "FAIL" and not any(c.id.startswith(e) for e in exclude):
                 out.update(c.tubes)
         return sorted(out)
 

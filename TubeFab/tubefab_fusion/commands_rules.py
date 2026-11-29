@@ -54,6 +54,9 @@ def _default_frame():
 # graphics: helmets, clearance shells, ghost bars, failing tubes
 # ---------------------------------------------------------------------------
 
+GFX_ID = "TubeFabRules"
+
+
 def clear_rule_graphics():
     for g in _GFX:
         try:
@@ -61,6 +64,13 @@ def clear_rule_graphics():
         except Exception:
             pass
     _GFX.clear()
+    try:                       # groups left by an earlier session of the add-in
+        groups = F.design().rootComponent.customGraphicsGroups
+        for i in range(groups.count - 1, -1, -1):
+            if groups.item(i).id == GFX_ID:
+                groups.item(i).deleteMe()
+    except Exception:
+        pass
 
 
 def _color(r, g, b, a=255):
@@ -80,6 +90,7 @@ def show_rule_graphics(rep, rules):
     clear_rule_graphics()
     root = F.design().rootComponent
     grp = root.customGraphicsGroups.add()
+    grp.id = GFX_ID
     _GFX.append(grp)
     ex, ey, ez = V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)
     clear_mm = max([g["min_mm"] for g in rep.pack.get("geometry", [])
@@ -100,20 +111,30 @@ def show_rule_graphics(rep, rules):
             [p0[0] * CM, p0[1] * CM, p0[2] * CM, p1[0] * CM, p1[1] * CM, p1[2] * CM]), [0, 1], False)
         cg.color = _color(255, 140, 0); cg.weight = 4
         cg.lineStylePattern = adsk.fusion.LineStylePatterns.dashedLineStylePattern
-    fails = rep.failing_tubes()
+    # failing tubes: red rings on the tube surface (a centreline would hide inside the body).
+    # Material-only failures would flag every tube, so they are left to the report.
+    fails = rep.failing_tubes(exclude=("material",))
     if fails:
         from ..tubefab_core.project import solve
         from ..tubefab_core.rules.roles import sample_cl
+        from ..tubefab_core.vec import any_perpendicular
         s = solve(F.current_project(load_lib()))
         for tid in fails:
             g = s.geoms.get(tid)
             if g is None:
                 continue
-            coords = []
-            for p in sample_cl(g, 10.0):
-                coords += [p[0] * CM, p[1] * CM, p[2] * CM]
-            cg = grp.addLines(adsk.fusion.CustomGraphicsCoordinates.create(coords), [], True)
-            cg.color = _color(230, 20, 20); cg.weight = 5
+            pts = sample_cl(g, 40.0)
+            r = g.tube.od_mm / 2 + 1.5
+            for i in range(len(pts) - 1):
+                d = pts[i + 1] - pts[i]
+                if d.norm() < 1e-6:
+                    continue
+                d = d.unit()
+                n1 = any_perpendicular(d)
+                n2 = d.cross(n1).unit()
+                cg = grp.addLines(adsk.fusion.CustomGraphicsCoordinates.create(
+                    _circle(pts[i], n1, n2, r, 24)), [], True)
+                cg.color = _color(230, 20, 20); cg.weight = 3
     adsk.core.Application.get().activeViewport.refresh()
 
 
@@ -143,7 +164,7 @@ def report_html(rep):
                   for m in rep.members)
     notes = "".join(f"<p class=n>{e(n)}</p>" for n in rep.notes)
     return ("<!doctype html><html><head><meta charset='utf-8'><style>"
-            "body{font:12px Segoe UI,Arial;margin:8px}table{border-collapse:collapse;width:100%}"
+            "body{font:12px Segoe UI,Arial;margin:8px;background:#fff;color:#222}table{border-collapse:collapse;width:100%}"
             "td,th{border-bottom:1px solid #e3e3e3;padding:3px;vertical-align:top;text-align:left}"
             "th.g{background:#eef1f6;font-size:12px}small{color:#666}.n{color:#7a4a00;margin:3px 0}"
             ".v{font-size:17px;font-weight:bold;padding:6px;border-radius:4px;color:#fff}"
