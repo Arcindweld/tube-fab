@@ -81,6 +81,7 @@ class CageOptions:
     stock: str = "in"                   # stock tube series: "in" (inch) | "mm" (metric)
     station_offset_mm: float = 0.0      # nudge the main hoop fore (+) / aft (-) from the picked station
     progress: object = None             # callable(message) for UI progress
+    min_sizes: dict = field(default_factory=dict)   # role -> (od_mm, wall_mm) floor (set by the refit)
     test_mass_kg: float = None
     id_prefix: str = ""
     year: int = 2026
@@ -95,6 +96,7 @@ class CageResult:
     clearance: dict                      # tube id -> min air gap to the scan (mm)
     report: object = None                # rules.engine.Report
     structure: object = None             # structure.StructReport
+    refit: dict = None                   # hoop sizes the structure needs but the fit could not take
 
     def project(self, lib):
         return Project(tubes=self.tubes, lib=lib, settings=Settings(job_name="Auto cage"),
@@ -489,6 +491,22 @@ def _required_roles(pack, year, weight_lb, seats):
 # ---------------------------------------------------------------------------
 
 def generate(points, lib, opts):
+    """Generate, size and check.  If a hoop needs a bigger tube than its fit allows, the cage is
+    refitted once around the bigger hoop (so the gap to the car still holds)."""
+    res = _generate(points, lib, opts)
+    if getattr(res, "refit", None) and not opts.min_sizes:
+        o2 = copy.copy(opts)
+        o2.min_sizes = dict(res.refit)
+        res2 = _generate(points, lib, o2)
+        res2.log.insert(0, "refitted around larger hoops: " + ", ".join(
+            f"{r} {inch(od):.3f} x {inch(w):.3f} in" for r, (od, w) in res.refit.items()))
+        if res2.structure is None or res.structure is None or res2.structure.ok or \
+                sum(c.ok for c in res2.structure.cases) >= sum(c.ok for c in res.structure.cases):
+            return res2
+    return res
+
+
+def _generate(points, lib, opts):
     pack = get_pack(opts.pack)
     fr = Frame(opts.up, opts.forward, opts.driver_side)
     log = []
@@ -525,6 +543,11 @@ def generate(points, lib, opts):
         key = (role, needs_die)
         if key not in size:
             size[key] = choose_size(pack, role, W, mat, lib, needs_die, stock=opts.stock)
+            floor = opts.min_sizes.get(role)
+            if floor and (size[key][0] < floor[0] - 0.05 or size[key][1] < floor[1] - 0.02):
+                k = (pack.get("bend") or {}).get("min_clr_d") or 3.0
+                die = _die_for(lib, floor[0], k) if needs_die else None
+                size[key] = (floor[0], floor[1], die.id if die else "")
         return size[key]
 
     od_m, w_m, die_m = sz("main_hoop")
@@ -618,8 +641,9 @@ def generate(points, lib, opts):
     fh = None
     if opts.level in ("cage", "full") and pack["scope"] == "cage":
         say("Fitting the front structure")
-        fh = _front(cab, cloud, fr, f0, info, add, sz, lib, opts, log, P)
-    halo = pack["id"].startswith("fd-")       # FD: front hoops must total 180 deg -> halo + down tubes
+        fh = _front(cab, cloud, fr, f0, info, add, sz, lib, opts, log, P,
+                    "lateral_half" if pack["id"].startswith("fd-") else "front_hoop")
+    halo = pack["id"].startswith("fd-")       # FD: front structure as continuous side tubes
     front_legs = []                           # geometries carrying the front legs (door bars, dash)
     if fh is not None:
         fp = fh["pts"]
@@ -648,7 +672,7 @@ def generate(points, lib, opts):
                 pm = main_top_at(fr.r(top_i))
                 pm = _xyz(fr, fr.f(pm), fr.r(top_i), fr.h(pm))
                 t = add("LH" + side, [pm, top_i, knee, foot], "lateral_half", f"Side tube {side} (roof + A-pillar)",
-                        True)
+                        True, fh["size"])
                 gl = TubeGeometry(t, lib)
                 front_legs.append(gl)
                 cb = sorted(gl.bends, key=lambda b: -fr.h(b.apex))[0]
@@ -743,8 +767,8 @@ def generate(points, lib, opts):
     return res
 
 
-def _front(cab, cloud, fr, f0, info, add, sz, lib, opts, log, P):
-    od, w, die = sz("front_hoop")
+def _front(cab, cloud, fr, f0, info, add, sz, lib, opts, log, P, role="front_hoop"):
+    od, w, die = sz(role)
     R = lib.get(die).clr_mm
     c = od / 2 + opts.gap_mm
     roof_ref = cab.roof
@@ -848,6 +872,7 @@ def _finish(res, cloud, fr, lib, pack, opts):
     if opts.structural:
         from .structure import analyze
         say = opts.progress or (lambda m: None)
+        refit = {}
         for it in range(10):
             say(f"Structural check, pass {it + 1}")
             proj = res.project(lib)
@@ -892,6 +917,7 @@ def _finish(res, cloud, fr, lib, pack, opts):
                     # a bigger hoop OD eats into its fitted gap: only if the gap still holds
                     gap_now = _min_gap(cloud, fr, TubeGeometry(t, lib), skip_end_mm=t.od_mm * 1.5)
                     if gap_now - (od - t.od_mm) / 2 < opts.gap_mm - 3.0:
+                        refit[t.role] = (od, w)       # needs a bigger hoop: refit the cage around it
                         continue
                 t.od_mm, t.wall_mm = od, w
                 t.die_ids = [die] if die else t.die_ids
@@ -901,6 +927,8 @@ def _finish(res, cloud, fr, lib, pack, opts):
             enforce_same_od()
             res.log.append(f"structural pass {it + 1}: upsized " + ", ".join(changed))
     enforce_same_od()
+    if opts.structural and res.structure is not None and not res.structure.ok and refit:
+        res.refit = refit
     # fit report (after sizing: a bigger OD eats into the gap)
     for t in res.tubes:
         g = TubeGeometry(t, lib)

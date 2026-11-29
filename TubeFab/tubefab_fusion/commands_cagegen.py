@@ -5,6 +5,10 @@ tick Preview to see the tubes, OK to build.  Everything runs locally in the
 add-in (no internet, no AI service)."""
 import json
 import math
+import queue
+import threading
+import time
+import traceback
 
 import adsk.core
 import adsk.fusion
@@ -13,7 +17,7 @@ from . import fusion_io as F
 from . import fusion_ext as X
 from .commands import ui, load_lib, _hook, _len, _mm, _dropdown, _sel, HANDLERS
 from .commands_rules import (AXES, _ax_name, _default_frame, load_rules, save_rules, show_rule_graphics,
-                             report_html, _pt_sel, _points)
+                             report_html)
 from ..tubefab_core.vec import V3, v3
 from ..tubefab_core.cagegen import generate, CageOptions, PURPOSES
 from ..tubefab_core.rules.roles import sample_cl
@@ -57,6 +61,51 @@ def scan_points(entities, max_points=1500000):
                 x, y, z = p.x / CM, p.y / CM, p.z / CM
             out.append((x, y, z))
     return out
+
+
+def _pt_sel(inp, id_, name, tip, lo, hi):
+    """Point pick: a sketch / construction point or a vertex.  (Clicking the scan itself would
+    deselect it from the Scan field, so the main hoop position has a drag arrow instead.)"""
+    s = inp.addSelectionInput(id_, name, tip)
+    for f in ("SketchPoints", "ConstructionPoints", "Vertices"):
+        s.addSelectionFilter(f)
+    s.setSelectionLimits(lo, hi)
+    return s
+
+
+def _points(inp, id_):
+    s = inp.itemById(id_)
+    out = []
+    for i in range(s.selectionCount):
+        sel = s.selection(i)
+        try:
+            out.append(list(F.world_point(sel.entity)))
+        except Exception:
+            p = sel.point                      # where the scan / face was clicked (cm)
+            out.append([p.x / CM, p.y / CM, p.z / CM])
+    return out
+
+
+_OPACITY = {}
+
+
+def _see_through(ents, on):
+    """Make the scan see-through while the dialog is open so the tubes inside show."""
+    for e in ents:
+        try:
+            if on:
+                if e.entityToken not in _OPACITY:
+                    _OPACITY[e.entityToken] = (e, e.opacity)
+                e.opacity = 0.25
+        except Exception:
+            pass
+    if not on:
+        for tok, (e, op) in list(_OPACITY.items()):
+            try:
+                e.opacity = op
+            except Exception:
+                pass
+        _OPACITY.clear()
 
 
 def _auto_forward(pts, up):
@@ -108,6 +157,11 @@ def _options(inp, pts, progress=None):
     fwd_sel = _sel(inp, "fwd")
     fwd = AXES[_auto_forward(pts, up)] if fwd_sel.startswith("auto") else AXES[fwd_sel]
     mp = _points(inp, "bpillar")
+    st = inp.itemById("station")
+    if not mp and st is not None and st.isVisible and STATION.get("origin") is not None:
+        o = STATION["origin"]
+        mp = [[o[0] + STATION["dir"][0] * st.value / CM, o[1] + STATION["dir"][1] * st.value / CM,
+               o[2] + STATION["dir"][2] * st.value / CM]]
     hp = _points(inp, "helmet")
     sp = _points(inp, "shoulder")
     mat = _sel(inp, "mat")
@@ -122,6 +176,7 @@ def _options(inp, pts, progress=None):
 
 
 PACK_OF = {v: k for k, v in PURPOSES.items()}
+STATION = {}          # drag-arrow origin / direction for the main hoop position
 
 
 def autocage_created(args):
@@ -129,7 +184,7 @@ def autocage_created(args):
     inp = cmd.commandInputs
     r = load_rules()
     inp.addTextBoxCommandInput("help", "", "<b>1</b> Pick the scan &nbsp; <b>2</b> Choose what the car is for "
-                               "&nbsp; <b>3</b> Click a point on the B-pillar (or behind the seat) &nbsp; "
+                               "&nbsp; <b>3</b> Drag the arrow to the B-pillar (behind the seat) &nbsp; "
                                "<b>4</b> Tick Preview &nbsp; <b>5</b> OK builds, sizes and checks the cage.", 3, True)
     s = inp.addSelectionInput("scan", "Scan", "Mesh or solid bodies of the car interior")
     s.addSelectionFilter("MeshBodies"); s.addSelectionFilter("Bodies")
@@ -140,14 +195,17 @@ def autocage_created(args):
     _dropdown(inp, "level", "Structure", list(LEVELS), list(LEVELS)[1])
     inp.addValueInput("wt", "Vehicle weight", "", adsk.core.ValueInput.createByReal(r.get("weight_lb") or 2800.0))
     _dropdown(inp, "wtu", "Weight units", ["lb", "kg"], "lb")
-    _pt_sel(inp, "bpillar", "B-pillar point", "A point at the main hoop location (B-pillar / behind the seat)", 0, 1)
+    st = inp.addDistanceValueCommandInput("station", "Main hoop position", adsk.core.ValueInput.createByReal(0.0))
+    st.isVisible = False
+    st.tooltip = "Drag the arrow to the B-pillar (behind the seat); the preview follows"
+    _pt_sel(inp, "bpillar", "or B-pillar point", "Optional: a sketch / construction point at the B-pillar", 0, 1)
     _len(inp, "nudge", "Move main hoop fore/aft", 0.0)
     _len(inp, "gap", "Gap to the car", 12.7)
     g = inp.addGroupCommandInput("more", "Occupant and vehicle (optional)")
     g.isExpanded = False
     gi = g.children
-    _pt_sel(gi, "helmet", "Helmet centre", "Seated helmet centre (clearance, hoop position)", 0, 1)
-    _pt_sel(gi, "shoulder", "Shoulder", "Driver shoulder point (harness bar height)", 0, 1)
+    _pt_sel(gi, "helmet", "Helmet centre", "Seated helmet centre point (clearance, hoop position)", 0, 1)
+    _pt_sel(gi, "shoulder", "Shoulder", "Driver shoulder point, or click the seat at shoulder height", 0, 1)
     gi.addIntegerSpinnerCommandInput("seats", "Seats", 1, 2, 1, int(r.get("occupants", 1)))
     up0, fw0 = _default_frame()
     _dropdown(gi, "up", "Up axis", list(AXES), _ax_name(r.get("up"), up0))
@@ -161,9 +219,12 @@ def autocage_created(args):
     inp.addBoolValueInput("preview", "Preview", True, "", False)
     cache = {}
 
-    def get_pts():
+    def scan_ents():
         sel = inp.itemById("scan")
-        ents = [sel.selection(i).entity for i in range(sel.selectionCount)]
+        return [sel.selection(i).entity for i in range(sel.selectionCount)]
+
+    def get_pts():
+        ents = scan_ents()
         key = tuple(id(e) for e in ents)
         if cache.get("key") != key:
             cache["key"] = key
@@ -175,11 +236,36 @@ def autocage_created(args):
             clear_preview()
             return
         pts = get_pts()
-        o = _options(inp, pts)
+        _see_through(scan_ents(), True)      # preview only: a model change in inputChanged would
+        o = _options(inp, pts)               # clear the selection
         o.structural = False
         res = generate(pts, load_lib(), o)
         draw_preview(res, load_lib())
         a.isValidResult = False
+
+    def changed(a):
+        if a.input.id not in ("scan", "up", "fwd") or not inp.itemById("scan").selectionCount:
+            return
+        pts = get_pts()
+        up = AXES[_sel(inp, "up")]
+        fs = _sel(inp, "fwd")
+        fwd = AXES[_auto_forward(pts, up)] if fs.startswith("auto") else AXES[fs]
+        side = [up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]]
+        def proj(p, d):
+            return p[0] * d[0] + p[1] * d[1] + p[2] * d[2]
+        sample = pts[::20] or pts
+        fv = [proj(p, fwd) for p in sample]
+        sv = [proj(p, side) for p in sample]
+        hv = [proj(p, up) for p in sample]
+        f0, s0, h0 = min(fv), (min(sv) + max(sv)) / 2, max(hv) + 50.0
+        origin = [fwd[i] * f0 + side[i] * s0 + up[i] * h0 for i in range(3)]
+        STATION["origin"], STATION["dir"] = origin, list(fwd)
+        st_ = inp.itemById("station")
+        st_.setManipulator(adsk.core.Point3D.create(*(c * CM for c in origin)),
+                           adsk.core.Vector3D.create(*fwd))
+        if not st_.isVisible:
+            st_.value = 0.42 * (max(fv) - f0) * CM
+        st_.isVisible = True
 
     from .commands_ext import _PreviewHandler
     ph = _PreviewHandler(preview)
@@ -187,57 +273,181 @@ def autocage_created(args):
 
     def destroy(a):
         clear_preview()
+        _see_through([], False)
     from .commands import _Exec
     dh = _Exec(destroy)
     cmd.destroy.add(dh); HANDLERS.append(dh)
 
     def execute(a):
         clear_preview()
-        u = ui()
-        prog = u.createProgressDialog()
-        prog.isCancelButtonShown = False
-        prog.show("TubeFab - auto cage", "Reading the scan", 0, 1, 0)
-
-        def say(msg):
-            prog.message = msg
-            adsk.doEvents()
+        if JOB:
+            ui().messageBox("An auto cage is still being generated - wait for it to finish.")
+            return
+        # read every selection BEFORE anything changes the model: switching a Part Design to
+        # Hybrid (or any edit) clears the dialog's selections
         pts = get_pts()
         if len(pts) < 500:
-            raise ValueError("the scan has too few points")
-        lib = load_lib()
-        o = _options(inp, pts, say)
-        existing = {t.id for _, t in F.tube_occurrences()}
-        prev_auto = set(F._load_attr(AUTO_ATTR, []))
-        if inp.itemById("replace").value:
-            existing -= prev_auto
-        o.id_prefix = "" if not ({"MH", "FH", "HALO"} & existing) else "AC"
-        res = generate(pts, lib, o)
-        say("Building tubes")
-        if inp.itemById("replace").value and prev_auto:
-            for occ, t in list(F.tube_occurrences()):
-                if t.id in prev_auto:
-                    occ.deleteMe()
-        built = []
-        for t in res.tubes:
-            F.build_tube(t, lib)
-            built.append(t.id)
-            adsk.doEvents()
-        F.design().attributes.add(F.GROUP, AUTO_ATTR, json.dumps(built))
-        order = [x for x in F.load_order() if x not in prev_auto and x not in built]
-        F.save_order(res.order + order)
-        rr = load_rules()
-        rr.update(res.rules)
-        save_rules(rr)
-        say("Coping and checking")
-        try:
-            X.update_assembly(lib)
-        except Exception as e:
-            res.log.append(f"cope update: {e}")
-        prog.hide()
-        show_rule_graphics(res.report, res.rules)
-        _show_summary(res)
+            raise ValueError("pick the scan first (it has too few points)")
+        o = _options(inp, pts)
+        replace = inp.itemById("replace").value
+        F.ensure_multi_component()
+        _start_job(pts, o, replace)
 
-    _hook(cmd, execute)
+    _hook(cmd, execute, changed)
+
+
+
+# ---------------------------------------------------------------------------
+# background job.  The solve is pure Python and takes tens of seconds, so it runs on a
+# worker thread; the worker never touches the Fusion API except fireCustomEvent (thread
+# safe).  Everything that edits the model runs on Fusion's main thread in the custom event
+# handler.  No adsk.doEvents(): pumping the UI inside a command's execute lets dialog
+# events re-enter mid-edit, which can take Fusion down.
+# ---------------------------------------------------------------------------
+JOB_EVENT = "TubeFab_AutoCageJob"
+JOB = {}
+_EVENT = {}
+
+
+class _JobEvent(adsk.core.CustomEventHandler):
+    def __init__(self):
+        super().__init__()
+
+    def notify(self, args):
+        try:
+            _pump()
+        except Exception:
+            _finish_job()
+            ui().messageBox("TubeFab auto cage failed:\n" + traceback.format_exc())
+
+
+def start_jobs():
+    app = adsk.core.Application.get()
+    try:
+        app.unregisterCustomEvent(JOB_EVENT)      # left over from a previous run
+    except Exception:
+        pass
+    ev = app.registerCustomEvent(JOB_EVENT)
+    h = _JobEvent()
+    ev.add(h)
+    HANDLERS.append(h)
+    _EVENT.update(app=app, ev=ev, h=h)
+
+
+def stop_jobs():
+    JOB.clear()
+    app = _EVENT.get("app")
+    if app:
+        try:
+            _EVENT["ev"].remove(_EVENT["h"])
+        except Exception:
+            pass
+        try:
+            app.unregisterCustomEvent(JOB_EVENT)
+        except Exception:
+            pass
+    _EVENT.clear()
+
+
+def _start_job(pts, o, replace):
+    app = _EVENT["app"]
+    prog = ui().createProgressDialog()
+    prog.isCancelButtonShown = False
+    prog.show("TubeFab - auto cage", "Reading the scan", 0, 1, 0)
+    q = queue.Queue()
+    lib = load_lib()
+    existing = {t.id for _, t in F.tube_occurrences()}
+    prev_auto = set(F._load_attr(AUTO_ATTR, []))
+    if replace:
+        existing -= prev_auto
+    o.id_prefix = "" if not ({"MH", "FH", "HALO"} & existing) else "AC"
+    last = [0.0]
+
+    def say(msg):                      # worker thread
+        q.put(("msg", msg))
+        now = time.time()
+        if now - last[0] > 0.25:
+            last[0] = now
+            app.fireCustomEvent(JOB_EVENT, "")
+
+    def work():                        # worker thread: pure Python only
+        try:
+            o.progress = say
+            q.put(("done", generate(pts, lib, o)))
+        except Exception:
+            q.put(("error", traceback.format_exc()))
+        app.fireCustomEvent(JOB_EVENT, "")
+
+    JOB.update(q=q, prog=prog, lib=lib, replace=replace, prev_auto=prev_auto,
+               doc=app.activeDocument)
+    t = threading.Thread(target=work, name="TubeFabAutoCage", daemon=True)
+    JOB["thread"] = t
+    t.start()
+
+
+def _finish_job():
+    prog = JOB.get("prog")
+    if prog:
+        try:
+            prog.hide()
+        except Exception:
+            pass
+    JOB.clear()
+
+
+def _pump():
+    """Main thread: drain the worker's messages; build when the result arrives."""
+    q = JOB.get("q")
+    if q is None:
+        return
+    while True:
+        try:
+            kind, val = q.get_nowait()
+        except queue.Empty:
+            return
+        if kind == "msg":
+            JOB["prog"].message = val
+        elif kind == "error":
+            _finish_job()
+            ui().messageBox("TubeFab auto cage failed:\n" + val)
+            return
+        elif kind == "done":
+            job = dict(JOB)
+            app = _EVENT["app"]
+            if app.activeDocument != job["doc"]:
+                _finish_job()
+                ui().messageBox("The document changed while the cage was being generated - "
+                                "switch back to it and run Auto Cage again.")
+                return
+            job["prog"].message = "Building tubes and copes"
+            try:
+                _build(val, job["lib"], job["replace"], job["prev_auto"])
+            finally:
+                _finish_job()
+            show_rule_graphics(val.report, val.rules)
+            _show_summary(val)
+            return
+
+
+def _build(res, lib, replace, prev_auto):
+    if replace and prev_auto:
+        for occ, t in list(F.tube_occurrences()):
+            if t.id in prev_auto:
+                occ.deleteMe()
+    built = []
+    for t in res.tubes:
+        F.build_tube(t, lib)
+        built.append(t.id)
+    F.design().attributes.add(F.GROUP, AUTO_ATTR, json.dumps(built))
+    order = [x for x in F.load_order() if x not in prev_auto and x not in built]
+    F.save_order(res.order + order)
+    rr = load_rules()
+    rr.update(res.rules)
+    save_rules(rr)
+    try:
+        X.update_assembly(lib)
+    except Exception as e:
+        res.log.append(f"cope update: {e}")
 
 
 def _show_summary(res):

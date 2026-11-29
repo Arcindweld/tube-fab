@@ -484,6 +484,8 @@ COMMANDS = [
 
 def start():
     from .commands_ext import EXT_COMMANDS
+    from .commands_cagegen import start_jobs
+    start_jobs()
     u = ui()
     ws = u.workspaces.itemById("FusionSolidEnvironment")
     tab = ws.toolbarTabs.itemById("SolidTab")
@@ -507,6 +509,8 @@ def start():
 
 def stop():
     from .commands_ext import EXT_COMMANDS, PALETTE_ID
+    from .commands_cagegen import stop_jobs
+    stop_jobs()
     u = ui()
     pal = u.palettes.itemById(PALETTE_ID)
     if pal:

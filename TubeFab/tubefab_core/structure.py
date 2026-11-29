@@ -353,37 +353,48 @@ def _rcm(n, adj):
 
 
 class _Band:
-    """Symmetric banded matrix, lower band storage, Cholesky solve."""
+    """Symmetric matrix in skyline (variable band) storage with a Cholesky solve.
+    Row i stores columns first[i]..i; dot products use slices (C speed)."""
 
-    def __init__(self, n, bw):
-        self.n, self.bw = n, bw
-        self.a = [[0.0] * (bw + 1) for _ in range(n)]   # a[i][i-j] for j in [i-bw, i]
+    def __init__(self, n, bw, first=None):
+        self.n = n
+        self.first = first if first is not None else [max(0, i - bw) for i in range(n)]
+        self.a = [[0.0] * (i - self.first[i] + 1) for i in range(n)]
 
     def add(self, i, j, v):
         if j > i:
             i, j = j, i
-        self.a[i][i - j] += v
+        self.a[i][j - self.first[i]] += v
 
     def factor(self):
-        n, bw, a = self.n, self.bw, self.a
-        for j in range(n):
-            s = a[j][0] - sum(a[j][j - k] ** 2 for k in range(max(0, j - bw), j))
-            if s <= 1e-9:
+        from operator import mul
+        a, first = self.a, self.first
+        for i in range(self.n):
+            fi, ri = first[i], a[i]
+            for j in range(fi, i):
+                fj, rj = first[j], a[j]
+                k0 = fi if fi > fj else fj
+                ri[j - fi] = (ri[j - fi] - sum(map(mul, ri[k0 - fi:j - fi], rj[k0 - fj:j - fj]))) / rj[j - fj]
+            d = ri[i - fi] - sum(map(mul, ri[:i - fi], ri[:i - fi]))
+            if d <= 1e-9:
                 raise ValueError("cage is a mechanism (unstable) - check joints and mounting feet")
-            d = math.sqrt(s)
-            a[j][0] = d
-            for i in range(j + 1, min(n, j + bw + 1)):
-                s = a[i][i - j] - sum(a[i][i - k] * a[j][j - k] for k in range(max(0, i - bw), j))
-                a[i][i - j] = s / d
+            ri[i - fi] = math.sqrt(d)
 
     def solve(self, b):
-        n, bw, a = self.n, self.bw, self.a
+        from operator import mul
+        a, first, n = self.a, self.first, self.n
         y = [0.0] * n
         for i in range(n):
-            y[i] = (b[i] - sum(a[i][i - k] * y[k] for k in range(max(0, i - bw), i))) / a[i][0]
-        x = [0.0] * n
+            fi = first[i]
+            y[i] = (b[i] - sum(map(mul, a[i][:i - fi], y[fi:i]))) / a[i][i - fi]
+        x = y[:]
         for i in range(n - 1, -1, -1):
-            x[i] = (y[i] - sum(a[k][k - i] * x[k] for k in range(i + 1, min(n, i + bw + 1)))) / a[i][0]
+            fi = first[i]
+            x[i] /= a[i][i - fi]
+            xi = x[i]
+            row = a[i]
+            for k in range(fi, i):
+                x[k] -= row[k - fi] * xi
         return x
 
 
@@ -450,12 +461,17 @@ def analyze(project, rules=None, mass_kg=None, cases=None):
     free = [v for v in order if v not in feet]
     dof = {v: i for i, v in enumerate(free)}
     nd = 6 * len(free)
-    bw = 0
+    first = [6 * (i // 6) for i in range(6 * len(free))]      # each node couples its own 6 DOF
     for el in elems:
         a, b = el["n"]
         if a in dof and b in dof:
-            bw = max(bw, abs(dof[a] - dof[b]) * 6 + 11)
-    bw = max(bw, 11)
+            lo = 6 * min(dof[a], dof[b])
+            for v in (a, b):
+                for k in range(6):
+                    i = 6 * dof[v] + k
+                    if lo < first[i]:
+                        first[i] = lo
+    bw = 0
     mats = {t: material_class(sol.geoms[t].tube.material) for t in sol.geoms}
     for el in elems:
         a, b = el["n"]
@@ -471,7 +487,7 @@ def analyze(project, rules=None, mass_kg=None, cases=None):
     KPEN = 1.0e7      # N/mm: rigid load pad (penalty springs along the load axis)
 
     def assemble(released, pad=None, dirn=None):
-        K = _Band(nd, bw)
+        K = _Band(nd, bw, first)
         for v in (pad or []):
             for i in range(3):
                 for j in range(3):

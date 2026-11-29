@@ -98,9 +98,25 @@ def next_tube_id(prefix="T"):
     return f"{prefix}{i:02d}"
 
 
+def ensure_multi_component():
+    """TubeFab makes one component per tube.  Fusion's Part Design documents allow only one
+    component, so switch such a document to Hybrid (parts + assemblies)."""
+    des = design()
+    try:
+        if des.designIntent == adsk.fusion.DesignIntentTypes.PartDesignIntentType:
+            des.designIntent = adsk.fusion.DesignIntentTypes.HybridDesignIntentType
+    except AttributeError:
+        return                               # older Fusion: no design intent
+    except Exception as e:
+        raise RuntimeError("This is a Part Design, which holds only one component. TubeFab makes one "
+                           "component per tube: create the cage in a Hybrid or Assembly design "
+                           f"(Fusion refused to switch it: {e})")
+
+
 def build_tube(tube, lib):
     """Create a component with the centreline sketch and a hollow pipe body."""
     geom = TubeGeometry(tube, lib)          # raises on bad input; issues are returned
+    ensure_multi_component()
     des = design()
     root = des.rootComponent
     occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())

@@ -21,6 +21,7 @@ def make_adsk():
     core.InputChangedEventHandler = Handler
     core.KeyboardEventHandler = Handler
     core.HTMLEventHandler = Handler
+    core.CustomEventHandler = Handler
     for n in ("SketchLine", "SketchPoint", "ConstructionPoint", "BRepVertex", "BRepEdge"):
         setattr(fusion, n, type(n, (), {}))
     adsk.core, adsk.fusion = core, fusion
@@ -48,7 +49,8 @@ def test_import_and_register(fake_adsk):
     from TubeFab.tubefab_fusion import commands
     entry.run(None)
     from TubeFab.tubefab_fusion.commands_ext import EXT_COMMANDS
-    assert len(commands.HANDLERS) == len(commands.COMMANDS) + len(EXT_COMMANDS) == 26
+    assert len(commands.COMMANDS) + len(EXT_COMMANDS) == 26
+    assert len(commands.HANDLERS) == 26 + 1           # + the auto-cage job event
     entry.stop(None)
     assert commands.HANDLERS == []
 
@@ -114,3 +116,37 @@ def test_rules_commands_build_inputs(fake_adsk):
     rep = evaluate(cage_project())
     html = CR.report_html(rep)
     assert "NOT COMPLIANT" in html and "253-8.3.3" in html
+
+
+def test_autocage_job_runs_off_the_main_thread(fake_adsk, monkeypatch):
+    """The solve runs on a worker thread; only the custom-event handler (main thread)
+    builds tubes.  The fake app delivers fired events through a list we drain here."""
+    import threading
+    from TubeFab.tubefab_fusion import commands_cagegen as C
+    fired = []
+    app = fake_adsk.core.Application.get.return_value
+    app.fireCustomEvent.side_effect = lambda *a: fired.append(threading.current_thread().name)
+    C.start_jobs()
+    built, threads = [], []
+
+    class Res:
+        tubes = []; order = []; rules = {}; log = []; report = None
+
+    def fake_generate(pts, lib, o):
+        threads.append(threading.current_thread().name)
+        o.progress("Structural check, pass 1")
+        return Res()
+    monkeypatch.setattr(C, "generate", fake_generate)
+    monkeypatch.setattr(C, "load_lib", lambda: None)
+    monkeypatch.setattr(C.F, "tube_occurrences", lambda: [])
+    monkeypatch.setattr(C.F, "_load_attr", lambda *a: [])
+    monkeypatch.setattr(C, "_build", lambda *a: built.append(threading.current_thread().name))
+    monkeypatch.setattr(C, "show_rule_graphics", lambda *a: None)
+    monkeypatch.setattr(C, "_show_summary", lambda *a: None)
+    C._start_job([(0, 0, 0)] * 600, C.CageOptions(), True)
+    C.JOB["thread"].join(5)
+    assert threads == ["TubeFabAutoCage"] and fired          # solve ran on the worker
+    C._pump()                                                 # the event handler, main thread
+    assert built == [threading.current_thread().name]
+    assert C.JOB == {}                                        # progress closed, job cleared
+    C.stop_jobs()
