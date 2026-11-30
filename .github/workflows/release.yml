@@ -94,8 +94,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Add-in and Python downloads
-        run: python tools/build_release.py
+      - name: Python's Windows embeddable runtime (verified with Sigstore)
+        run: |
+          PY=3.13.11
+          curl -sSfLO https://www.python.org/ftp/python/$PY/python-$PY-embed-amd64.zip
+          curl -sSfLO https://www.python.org/ftp/python/$PY/python-$PY-embed-amd64.zip.sigstore
+          python -m pip install sigstore
+          python -m sigstore verify identity --bundle python-$PY-embed-amd64.zip.sigstore \
+            --cert-identity thomas@python.org --cert-oidc-issuer https://accounts.google.com python-$PY-embed-amd64.zip
+          echo "EMBED=python-$PY-embed-amd64.zip" >> "$GITHUB_ENV"
+      - name: Add-in, Windows bundle and Python downloads
+        run: python tools/build_release.py --windows-embed "$EMBED"
       - uses: actions/download-artifact@v4
         with:
           path: dist

@@ -2,7 +2,8 @@
 
 | You want | Download | How to install |
 |---|---|---|
-| **Windows: everything** | `TubeFab-…-Windows-Setup.exe` | Double-click. It installs the Fusion add-in and the standalone app for your user (no admin). If Windows SmartScreen warns, click **More info > Run anyway** (the installer is not code-signed yet). |
+| **Windows: everything** | `TubeFab-…-Windows.zip` | Unzip, then double-click **Install TubeFab.cmd**. It installs the Fusion add-in and the standalone app (with its own Python) for your user, with no admin rights needed. It adds Start menu and desktop shortcuts, and you can remove it in Settings > Apps. To try it without installing, use **Run TubeFab (no install).cmd**. |
+| **Windows: installer program** | `TubeFab-…-Windows-Setup.exe` | Double-click. It installs the same things. If Windows SmartScreen warns, click **More info > Run anyway** (the installer is not code-signed yet). |
 | **Fusion add-in (Windows or Mac)** | `TubeFab-…-Fusion-AddIn.zip` | Unzip, then double-click **Install TubeFab for Fusion** (`.cmd` on Windows, `.command` on Mac). Restart Fusion. |
 | **Standalone app, Mac** | `TubeFab-…-Standalone-macOS.zip` | Unzip and move **TubeFab.app** to Applications. First start: right-click > **Open** > **Open** (the app is not notarized yet). |
 | **Standalone app, Windows (no installer)** | `TubeFab-…-Standalone-Windows.zip` | Unzip anywhere and run `TubeFab\TubeFab.exe`. |

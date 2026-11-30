@@ -12,7 +12,7 @@ All the engineering math is plain Python with no dependencies (`TubeFab/tubefab_
 
 Get the latest files from the **Releases** page of this repository. `installer/RELEASE_NOTES.md` has the full table.
 
-* **Windows, everything:** run `TubeFab-<version>-Windows-Setup.exe`. It installs the Fusion add-in and the standalone app for your user, with no admin rights needed.
+* **Windows, everything:** unzip `TubeFab-<version>-Windows.zip` and double-click **Install TubeFab.cmd**. It installs the Fusion add-in and the standalone app for your user, with no admin rights needed. The app brings its own Python (python.org's embeddable package), so nothing else needs installing. `…-Windows-Setup.exe` does the same as an installer program.
 * **Fusion add-in, Windows or Mac:** unzip `TubeFab-<version>-Fusion-AddIn.zip` and double-click **Install TubeFab for Fusion**. Restart Fusion and the TUBEFAB panel appears on the **Design > Solid** tab.
 * **Standalone app, no Fusion needed:**
   * Windows: the Setup above, or `…-Standalone-Windows.zip`.

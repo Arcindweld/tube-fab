@@ -8,6 +8,9 @@ Outputs (VERSION from tubefab_core/version.py, checked against TubeFab.manifest)
   dist/TubeFab-VERSION-Fusion-AddIn.zip         TubeFab/ + Windows and Mac install scripts
   dist/TubeFab-VERSION-Standalone-Python.zip    run with any Python 3.9+ (no packages needed)
   dist/TubeFab-VERSION-Standalone-PLATFORM.zip  the packaged app (when --app-dir is given)
+  dist/TubeFab-VERSION-Windows.zip              add-in + standalone app with Python's official
+                                                Windows embeddable runtime (when --windows-embed
+                                                points at python-X.Y.Z-embed-amd64.zip)
   dist/SHA256SUMS.txt                           checksums of everything above
 """
 import argparse
@@ -159,6 +162,84 @@ def build_app(dist, app_dir, platform):
     return p
 
 
+def readme_windows():
+    return f"""TubeFab {VERSION} for Windows
+============================
+
+INSTALL (recommended)
+  Double-click  "Install TubeFab.cmd"
+  It installs, for your user only (no admin rights):
+    * the Fusion add-in  - start (or restart) Fusion, TUBEFAB panel on the Design > Solid tab
+    * the standalone app - Start menu > TubeFab (and a desktop shortcut); no Fusion needed
+  Remove it any time: Settings > Apps > TubeFab, or "Uninstall TubeFab.cmd".
+
+TRY WITHOUT INSTALLING
+  Double-click  "Run TubeFab (no install).cmd"
+
+If Windows SmartScreen warns about the .cmd file: More info > Run anyway.
+
+The standalone app opens in your browser but runs only on this computer (127.0.0.1); nothing is
+uploaded.  It includes its own copy of Python (python.org Windows embeddable package,
+{EMBED_NOTE}), so nothing else needs to be installed.  Keep the black status window open while you work;
+it closes when you press Quit or close the browser tab.
+
+LIMITS
+  The structural check is a screening and sizing tool, not an approved homologation calculation
+  or a crash simulation.  The rulebook check measures the model against the rulebook numbers;
+  the scrutineer / technical inspector has the final word.  Build to the current rulebook.
+"""
+
+
+EMBED_NOTE = "Python"
+
+
+def build_windows(dist, embed_zip):
+    """Add-in + app + Python's official Windows embeddable runtime, one zip, no compiler needed."""
+    global EMBED_NOTE
+    name = os.path.basename(embed_zip)
+    EMBED_NOTE = name.replace("-embed-amd64.zip", "").replace("python-", "Python ")
+    p = os.path.join(dist, f"TubeFab-{VERSION}-Windows.zip")
+    top = f"TubeFab-{VERSION}-Windows/"
+    with zipfile.ZipFile(p, "w") as z, zipfile.ZipFile(embed_zip) as emb:
+        _add_tree(z, os.path.join(ROOT, "TubeFab"), top + "TubeFab")
+        app = top + "app/"
+        _add(z, os.path.join(ROOT, "standalone", "tubefab_app.py"), app + "tubefab_app.py")
+        _add_tree(z, os.path.join(ROOT, "standalone", "web"), app + "web")
+        _add_tree(z, os.path.join(ROOT, "TubeFab", "tubefab_core"), app + "TubeFab/tubefab_core")
+        _add(z, os.path.join(ROOT, "tools", "tubefab_cli.py"), app + "tools/tubefab_cli.py")
+        _text(z, app + "VERSION.txt", VERSION + "\n")
+        pth = None
+        for info in emb.infolist():
+            data = emb.read(info)
+            if info.filename.endswith("._pth"):
+                pth = info.filename
+                # the embeddable runtime ignores PYTHONPATH and the script folder: list ours here
+                lines = [ln for ln in data.decode("ascii").splitlines()]
+                data = ("\r\n".join(lines[:2] + ["..", "..\\TubeFab"] + lines[2:]) + "\r\n").encode("ascii")
+            zi = zipfile.ZipInfo(app + "python/" + info.filename, info.date_time)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(zi, data)
+        if not pth:
+            raise SystemExit("embeddable zip has no ._pth file - is it the right download?")
+        _text(z, app + "python/LICENSE-Python.txt",
+              "Python is distributed under the PSF License Agreement: https://docs.python.org/3/license.html\n")
+        _text(z, app + "TubeFab.cmd",
+              "@echo off\r\n\"%~dp0python\\python.exe\" \"%~dp0tubefab_app.py\" %*\r\n")
+        w = os.path.join(ROOT, "installer", "windows")
+        _add(z, os.path.join(w, "install.ps1"), top + "install.ps1")
+        _text(z, top + "Install TubeFab.cmd",
+              "@echo off\r\nrem Installs the TubeFab Fusion add-in and standalone app (current user, no admin).\r\n"
+              "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0install.ps1\"\r\n")
+        _text(z, top + "Uninstall TubeFab.cmd",
+              "@echo off\r\nrem Removes TubeFab (add-in and app). Your die library is kept.\r\n"
+              "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0install.ps1\" -Uninstall\r\n")
+        _text(z, top + "Run TubeFab (no install).cmd",
+              "@echo off\r\n\"%~dp0app\\python\\python.exe\" \"%~dp0app\\tubefab_app.py\"\r\n")
+        _text(z, top + "README.txt", readme_windows())
+        _license(z, top)
+    return p
+
+
 def _license(z, top):
     lic = os.path.join(ROOT, "LICENSE")
     if os.path.exists(lic):
@@ -185,12 +266,15 @@ def main():
     ap.add_argument("--app-dir", help="PyInstaller output to zip (dist/TubeFab or dist/TubeFab.app)")
     ap.add_argument("--platform", help="label for the app zip: Windows, macOS, Linux")
     ap.add_argument("--only-app", action="store_true", help="only zip --app-dir")
+    ap.add_argument("--windows-embed", help="python-X.Y.Z-embed-amd64.zip (verified) for the Windows bundle")
     a = ap.parse_args()
     check_version()
     os.makedirs(a.dist, exist_ok=True)
     made = []
     if not a.only_app:
         made += [build_addin(a.dist), build_python(a.dist)]
+    if a.windows_embed:
+        made.append(build_windows(a.dist, a.windows_embed))
     if a.app_dir:
         made.append(build_app(a.dist, a.app_dir, a.platform or sys.platform))
     sums(a.dist, made)
