@@ -4,18 +4,61 @@ A Fusion add-in for round-tube work like roll cages, chassis and frames. You des
 
 All the engineering math is plain Python with no dependencies (`TubeFab/tubefab_core`). The same engine runs inside Fusion and from the command line (`tools/tubefab_cli.py`). Every drawing and table shows **inches and millimetres**.
 
-> **Status 0.2.0.** The core engine is tested against independent hand calculations (32 tests, see *Verification*). It has been run live in Fusion (build 2706.1.17): tubes, copes, tabs/slots, gussets, edits, mirrors, point connections, extraction, wall features, scan fits, import and every export. Cut fits measured 0.000 mm gap with no interference.
+> **Status 0.5.0.** The core engine is tested against independent hand calculations (106 tests, see *Verification*). It has been run live in Fusion (build 2706.1.17): tubes, copes, tabs/slots, gussets, edits, mirrors, point connections, extraction, wall features, scan fits, import and every export. Cut fits measured 0.000 mm gap with no interference.
 
 ---
 
-## Install (Windows)
+## Download and install
 
-1. Copy the `TubeFab` folder (the one containing `TubeFab.py` and `TubeFab.manifest`) to
-   `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\TubeFab`
-2. In Fusion: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins tab > TubeFab > Run**. Tick *Run on Startup* if you want it loaded every time.
-3. A **TubeFab** panel appears on the **Solid** tab with four commands.
+Get the latest files from the **Releases** page of this repository. `installer/RELEASE_NOTES.md` has the full table.
 
-The die library is saved to `%APPDATA%\TubeFab\dies.json`. It starts with **generic** dies flagged *not verified*. Replace them with your own tooling.
+* **Windows, everything:** run `TubeFab-<version>-Windows-Setup.exe`. It installs the Fusion add-in and the standalone app for your user, with no admin rights needed.
+* **Fusion add-in, Windows or Mac:** unzip `TubeFab-<version>-Fusion-AddIn.zip` and double-click **Install TubeFab for Fusion**. Restart Fusion and the TUBEFAB panel appears on the **Design > Solid** tab.
+* **Standalone app, no Fusion needed:**
+  * Windows: the Setup above, or `…-Standalone-Windows.zip`.
+  * Mac: `…-Standalone-macOS.zip`. On first start, right-click > Open.
+  * Linux: `…-Standalone-Linux.zip`.
+  * Any computer with Python 3.9+: `…-Standalone-Python.zip`.
+
+Manual add-in install: copy the `TubeFab` folder (the one containing `TubeFab.py` and `TubeFab.manifest`) to
+`%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\TubeFab` on Windows, or
+`~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/TubeFab` on Mac.
+
+The die library is shared by the add-in and the standalone app: `%APPDATA%\TubeFab\dies.json` on Windows, `~/TubeFab/dies.json` elsewhere. It starts with **generic** dies flagged *not verified*. Replace them with your own tooling.
+
+## Standalone app (no Fusion)
+
+`standalone/tubefab_app.py` runs the same engine as the add-in in your browser, on your computer only. It serves on 127.0.0.1 with a per-run token, and nothing is uploaded.
+
+1. Open a scan: STL, OBJ, PLY, XYZ, PTS or CSV. The units are guessed from the size, and you can override them.
+2. Choose what the car is for (the rulebook), the structure level and the vehicle weight.
+3. Slide the green plane to the B-pillar (the main hoop station).
+4. Press **Preview** for a quick fit, or **Generate cage** to fit, size with the FIA load-case pushover and check against the rulebook.
+5. **Export shop files** writes these to `Documents/TubeFab/<job>_<date>`:
+   * the shop packet PDF, 1:1 wraps, DXF and G-code
+   * the rulebook report and the auto-cage report
+   * a tube STL
+   * a `.tubefab.json` file. Open it in Fusion with **TubeFab > Import Project** for solid tubes, copes and STEP.
+
+Command line, with no browser:
+`python tools/tubefab_cli.py autocage scan.stl --purpose fd-pro-2026 --weight 2800 --station 1260 -o out`
+(`--list` shows the rulebook ids).
+
+## Building a release (maintainers)
+
+1. Set the version in `TubeFab/tubefab_core/version.py` and `TubeFab/TubeFab.manifest`. They must match; the build checks this.
+2. Commit, then `git tag v<version> && git push --tags`.
+3. GitHub Actions (`.github/workflows/release.yml`) runs the tests and builds:
+   * the add-in zip
+   * the Python zip
+   * the Windows `Setup.exe` (Inno Setup) and the Windows zip
+   * the macOS `.app` and the Linux app (PyInstaller)
+   * `SHA256SUMS.txt`
+
+   It then creates a **draft** release. Review it and press *Publish*.
+4. Local build: `python tools/build_release.py`. Add `pyinstaller standalone/tubefab_app.spec` for the app.
+
+The Windows installer and the Mac app are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper show a warning on first start. Signing needs a code-signing certificate on Windows, and an Apple Developer ID plus notarization on Mac.
 
 ## Workflow
 

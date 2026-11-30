@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 tubefab_out/
 *.tmp
+dist/
+build/
+*.spec.bak

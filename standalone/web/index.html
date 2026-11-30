@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TubeFab - Auto Cage</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="/static/icon.svg" alt=""><span>TubeFab <b>Auto Cage</b></span><span id="ver" class="muted"></span></div>
+  <div class="hdr-right">
+    <span class="muted" id="status">Runs on this computer only - nothing is uploaded to the internet.</span>
+    <button id="quit" class="ghost" title="Stop the app">Quit</button>
+  </div>
+</header>
+<main>
+  <aside>
+    <section>
+      <h2><span class="n">1</span> Open the scan</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".stl,.obj,.ply,.xyz,.pts,.txt,.csv,.asc">
+        <span id="dropmsg">Drop a scan here or <u>browse</u><br><small>STL, OBJ, PLY, XYZ, PTS, CSV</small></span>
+      </label>
+      <div id="scaninfo" class="info hidden"></div>
+      <div class="row hidden" id="unitrow">
+        <label>Scan units</label>
+        <select id="unit"></select>
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="n">2</span> What is the car for?</h2>
+      <div class="row"><label>Built for</label><select id="pack"></select></div>
+      <div class="row"><label>Structure</label>
+        <select id="level">
+          <option value="rollbar">Roll bar (main hoop, backstays, diagonal, harness bar)</option>
+          <option value="cage" selected>Cage (front hoop, roof rails, door bars)</option>
+          <option value="full">Full cage (every recommended bar)</option>
+        </select></div>
+      <div class="row"><label>Vehicle weight</label>
+        <div class="pair"><input type="number" id="weight" value="2800" min="0" step="10"><select id="wunit"><option>lb</option><option>kg</option></select></div></div>
+    </section>
+
+    <section>
+      <h2><span class="n">3</span> Main hoop position</h2>
+      <p class="hint">Slide the green plane to the B-pillar, just behind the seat.</p>
+      <input type="range" id="station" min="0" max="1000" value="420" disabled>
+      <div class="info" id="stationval">-</div>
+    </section>
+
+    <section>
+      <details>
+        <summary>Occupant and vehicle (optional)</summary>
+        <div class="row"><label>Up axis</label><select id="up"></select></div>
+        <div class="row"><label>Forward axis</label><select id="fwd"></select></div>
+        <div class="row"><label>Driver side</label><select id="drv"><option>left</option><option>right</option></select></div>
+        <div class="row"><label>Seats</label><select id="seats"><option>1</option><option>2</option></select></div>
+        <div class="row"><label>Gap to the car</label><div class="pair"><input type="number" id="gap" value="0.50" step="0.05" min="0"><span class="unit">in</span></div></div>
+        <div class="row"><label>Material</label><select id="mat"></select></div>
+        <div class="row"><label>Tube stock</label><select id="stock"><option value="in">inch</option><option value="mm">metric</option></select></div>
+        <div class="row check"><label><input type="checkbox" id="struct" checked> Structural sizing (FIA load-case pushover)</label></div>
+      </details>
+    </section>
+
+    <section class="actions">
+      <button id="preview" disabled>Preview</button>
+      <button id="generate" class="primary" disabled>Generate cage</button>
+    </section>
+    <section id="progress" class="hidden">
+      <div class="bar"><div></div></div>
+      <div id="progmsg" class="muted"></div>
+    </section>
+
+    <section id="exportbox" class="hidden">
+      <h2><span class="n">4</span> Shop files</h2>
+      <div class="row"><label>Job name</label><input type="text" id="job" value="Auto cage"></div>
+      <div class="row check"><label><input type="checkbox" id="gcode" checked> Rotary G-code</label></div>
+      <button id="export" class="primary">Export shop files</button>
+      <div id="exported" class="info hidden"></div>
+    </section>
+    <footer class="muted">by Arc Industries Welding &middot; <a href="#" id="about">About / limits</a></footer>
+  </aside>
+
+  <div id="viewwrap">
+    <canvas id="view"></canvas>
+    <div id="empty">Open a scan of the car interior to start.</div>
+    <div id="viewhelp" class="muted">Drag: orbit &middot; Right-drag or Shift-drag: pan &middot; Wheel: zoom &middot; <a href="#" id="fit">Fit</a></div>
+    <div id="legend" class="hidden">
+      <span><i style="background:var(--green)"></i>tube</span>
+      <span><i style="background:#ffb020"></i>gap under target</span>
+      <span><i style="background:#ff3b3b"></i>through the scan</span>
+      <span><i class="dash"></i>suggested bar</span>
+    </div>
+  </div>
+
+  <aside id="results" class="hidden">
+    <div id="verdict"></div>
+    <div id="cases"></div>
+    <h3>Report</h3>
+    <pre id="summary"></pre>
+  </aside>
+</main>
+
+<div id="modal" class="hidden"><div class="card">
+  <h2>About TubeFab Auto Cage</h2>
+  <p>Generates a base roll cage that fits the scanned interior, sized to the chosen rulebook and
+  checked against the FIA homologation load cases with a plastic-hinge pushover.</p>
+  <p><b>Limits.</b> The structural check is a screening and sizing tool, not an approved homologation
+  calculation and not a crash simulation. The rulebook check measures the model against the rulebook
+  numbers; the scrutineer / technical inspector has the final word, and you must build to the current
+  rulebook. Gussets, welds, padding and mounting plates must be checked by the builder.</p>
+  <p>Files go to <code id="expdir"></code>. Open the <code>.tubefab.json</code> in Fusion with
+  <b>TubeFab &gt; Import Project</b> to get solid tubes, copes and STEP.</p>
+  <button id="closemodal" class="primary">OK</button>
+</div></div>
+
+<script src="/static/viewer.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
