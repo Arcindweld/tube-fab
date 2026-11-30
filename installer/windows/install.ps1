@@ -23,7 +23,11 @@ function Pause-End { if (-not $Quiet) { Read-Host "Press Enter to close" | Out-N
 function Say($msg, $color = "Gray") { Write-Host $msg -ForegroundColor $color }
 function Version-Of($dir) {
     $m = Join-Path $dir "TubeFab.manifest"
-    if (Test-Path $m) { return (Get-Content $m -Raw | ConvertFrom-Json).version }
+    # not ConvertFrom-Json: Windows PowerShell 5.1 rejects the manifest's empty "" key (Fusion format)
+    if (Test-Path $m) {
+        $hit = [regex]::Match((Get-Content $m -Raw), '"version"\s*:\s*"([^"]+)"')
+        if ($hit.Success) { return $hit.Groups[1].Value }
+    }
     $v = Join-Path $dir "VERSION.txt"
     if (Test-Path $v) { return (Get-Content $v -Raw).Trim() }
     return "unknown"
