@@ -12,7 +12,7 @@ All the engineering math is plain Python with no dependencies (`TubeFab/tubefab_
 
 Get the latest files from the **Releases** page of this repository. `installer/RELEASE_NOTES.md` has the full table.
 
-* **Windows, everything:** unzip `TubeFab-<version>-Windows.zip` and double-click **Install TubeFab.cmd**. It installs the Fusion add-in and the standalone app for your user, with no admin rights needed. The app brings its own Python (python.org's embeddable package), so nothing else needs installing. `…-Windows-Setup.exe` does the same as an installer program.
+* **Windows:** double-click `TubeFab-<version>-Setup.exe` and press OK. It installs the Fusion add-in and the standalone app for your user, with no admin rights needed. The app brings its own Python (python.org's embeddable package), so nothing else needs installing. `…-Windows.zip` holds the same files with an **Install TubeFab.cmd**.
 * **Fusion add-in, Windows or Mac:** unzip `TubeFab-<version>-Fusion-AddIn.zip` and double-click **Install TubeFab for Fusion**. Restart Fusion and the TUBEFAB panel appears on the **Design > Solid** tab.
 * **Standalone app, no Fusion needed:**
   * Windows: the Setup above, or `…-Standalone-Windows.zip`.
@@ -28,7 +28,7 @@ The die library is shared by the add-in and the standalone app: `%APPDATA%\TubeF
 
 ## Standalone app (no Fusion)
 
-`standalone/tubefab_app.py` runs the same engine as the add-in in your browser, on your computer only. It serves on 127.0.0.1 with a per-run token, and nothing is uploaded.
+`standalone/tubefab_app.py` runs the same engine as the add-in in its own app window. On Windows it uses the Microsoft Edge engine built into Windows in private app mode, so there are no tabs and no address bar, and your browser and accounts are not used. On Mac or Linux it uses Chrome or Edge if installed, otherwise the default browser. The window talks to a local server on 127.0.0.1 with a per-run token, and nothing is uploaded. Closing the window stops TubeFab.
 
 1. Open a scan: STL, OBJ, PLY, XYZ, PTS or CSV. The units are guessed from the size, and you can override them.
 2. Choose what the car is for (the rulebook), the structure level and the vehicle weight.
@@ -51,7 +51,7 @@ Command line, with no browser:
 3. GitHub Actions (`.github/workflows/release.yml`) runs the tests and builds:
    * the add-in zip
    * the Python zip
-   * the Windows `Setup.exe` (Inno Setup) and the Windows zip
+   * the Windows `Setup.exe` (`installer/windows/build_setup.ps1`, compiled with the C# compiler built into Windows) and the Windows zip
    * the macOS `.app` and the Linux app (PyInstaller)
    * `SHA256SUMS.txt`
 

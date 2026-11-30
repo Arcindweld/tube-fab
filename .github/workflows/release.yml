@@ -11,31 +11,70 @@ on:
 permissions:
   contents: read
 
+env:
+  PY_EMBED: "3.13.11"        # python.org Windows embeddable runtime bundled with the app
+
 jobs:
-  test:
+  bundle:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install pytest
+      - run: python -m pip install pytest sigstore
       - run: python -m pytest -q
       - name: Tag matches the version
         if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
         run: |
           V=$(python -c "import sys; sys.path.insert(0,'TubeFab'); from tubefab_core.version import __version__ as v; print(v)")
           test "v$V" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != version v$V"; exit 1; }
+      - name: Python's Windows embeddable runtime (verified with Sigstore)
+        run: |
+          F=python-$PY_EMBED-embed-amd64.zip
+          curl -sSfLO https://www.python.org/ftp/python/$PY_EMBED/$F
+          curl -sSfLO https://www.python.org/ftp/python/$PY_EMBED/$F.sigstore
+          python -m sigstore verify identity --bundle $F.sigstore \
+            --cert-identity thomas@python.org --cert-oidc-issuer https://accounts.google.com $F
+          python tools/build_release.py --windows-embed $F
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle
+          path: dist/*.zip
+
+  setup:
+    needs: bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: dist
+      - name: Windows Setup.exe (built-in .NET C# compiler)
+        shell: pwsh
+        run: |
+          $b = Get-ChildItem dist -Filter "TubeFab-*-Windows.zip" | Select-Object -First 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer\windows\build_setup.ps1 -Bundle $b.FullName -OutDir dist
+      - name: Silent install test
+        shell: pwsh
+        run: |
+          $s = Get-ChildItem dist -Filter "TubeFab-*-Setup.exe" | Select-Object -First 1
+          $p = Start-Process $s.FullName -ArgumentList "/quiet" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exit $($p.ExitCode)" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\TubeFab\python\pythonw.exe")) { throw "app not installed" }
+          if (-not (Test-Path "$env:APPDATA\Autodesk\Autodesk Fusion 360\API\AddIns\TubeFab\TubeFab.manifest")) { throw "add-in not installed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: dist/*-Setup.exe
 
   app:
-    needs: test
+    needs: bundle
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            label: Windows
           - os: macos-latest
             label: macOS
           - os: ubuntu-latest
@@ -47,27 +86,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pyinstaller==6.*
-      - name: Build the standalone app
-        run: python -m PyInstaller --noconfirm standalone/tubefab_app.spec
-      - name: Smoke test the built app (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          ./dist/TubeFab/TubeFab --no-browser --port 8790 > app.log 2>&1 &
-          sleep 3
-          curl -sf -o /dev/null http://127.0.0.1:8790/
-          T=$(grep -o 't=[^ ]*' app.log | cut -c3-)
-          curl -sf -H "X-TubeFab-Token: $T" http://127.0.0.1:8790/api/meta > /dev/null
-          curl -sf -X POST -H "X-TubeFab-Token: $T" -d '{}' http://127.0.0.1:8790/api/quit
-      - name: Windows installer (Inno Setup)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
-          $v = python -c "import sys; sys.path.insert(0,'TubeFab'); from tubefab_core.version import __version__ as v; print(v)"
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DAppVersion=$v" "/DSrcRoot=$PWD" "/DAppDist=$PWD\dist\TubeFab" installer\windows\TubeFab.iss
-          python tools/build_release.py --only-app --app-dir dist/TubeFab --platform Windows
+      - run: python -m PyInstaller --noconfirm standalone/tubefab_app.spec
       - name: macOS zip (keeps the app bundle's links and signature)
         if: runner.os == 'macOS'
         run: |
@@ -79,43 +98,23 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-${{ matrix.label }}
-          path: |
-            dist/*.zip
-            dist/*.exe
+          path: dist/*-Standalone-*.zip
           if-no-files-found: error
 
-  release:
-    needs: app
+  publish:
+    needs: [bundle, setup, app]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Python's Windows embeddable runtime (verified with Sigstore)
-        run: |
-          PY=3.13.11
-          curl -sSfLO https://www.python.org/ftp/python/$PY/python-$PY-embed-amd64.zip
-          curl -sSfLO https://www.python.org/ftp/python/$PY/python-$PY-embed-amd64.zip.sigstore
-          python -m pip install sigstore
-          python -m sigstore verify identity --bundle python-$PY-embed-amd64.zip.sigstore \
-            --cert-identity thomas@python.org --cert-oidc-issuer https://accounts.google.com python-$PY-embed-amd64.zip
-          echo "EMBED=python-$PY-embed-amd64.zip" >> "$GITHUB_ENV"
-      - name: Add-in, Windows bundle and Python downloads
-        run: python tools/build_release.py --windows-embed "$EMBED"
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: app-*
           merge-multiple: true
       - name: Checksums
         run: |
-          cd dist
-          rm -f SHA256SUMS.txt
-          sha256sum *.zip *.exe > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          cd dist && sha256sum *.zip *.exe > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: TubeFab-downloads

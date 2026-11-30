@@ -6,8 +6,20 @@
 #
 # Installs whatever is next to this script: the TubeFab folder (add-in) and/or the app folder.
 # Your die library (%APPDATA%\TubeFab\dies.json) and exported files are never touched.
-param([switch]$Uninstall, [switch]$Quiet)
+#
+#   -Gui   no console: Windows message boxes (used by TubeFab-Setup.exe and Settings > Apps)
+#   -Quiet no prompts at all (scripted installs)
+param([switch]$Uninstall, [switch]$Quiet, [switch]$Gui)
 $ErrorActionPreference = "Stop"
+if ($Gui) { Add-Type -AssemblyName System.Windows.Forms }
+$script:notes = @()
+trap {
+    if ($Gui) {
+        [System.Windows.Forms.MessageBox]::Show("TubeFab could not finish:`n`n$($_.Exception.Message)",
+            "TubeFab", "OK", "Error") | Out-Null
+    } else { Write-Host $_ -ForegroundColor Red; if (-not $Quiet) { Read-Host "Press Enter to close" | Out-Null } }
+    exit 1
+}
 
 $here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $addinSrc = Join-Path $here "TubeFab"
@@ -19,8 +31,12 @@ $startLnk = Join-Path ([Environment]::GetFolderPath("Programs")) "TubeFab.lnk"
 $deskLnk  = Join-Path ([Environment]::GetFolderPath("Desktop")) "TubeFab.lnk"
 $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TubeFab"
 
-function Pause-End { if (-not $Quiet) { Read-Host "Press Enter to close" | Out-Null } }
-function Say($msg, $color = "Gray") { Write-Host $msg -ForegroundColor $color }
+function Pause-End {
+    if ($Gui) {
+        [System.Windows.Forms.MessageBox]::Show(($script:notes -join "`n"), "TubeFab", "OK", "Information") | Out-Null
+    } elseif (-not $Quiet) { Read-Host "Press Enter to close" | Out-Null }
+}
+function Say($msg, $color = "Gray") { $script:notes += $msg; if (-not $Gui) { Write-Host $msg -ForegroundColor $color } }
 function Version-Of($dir) {
     $m = Join-Path $dir "TubeFab.manifest"
     # not ConvertFrom-Json: Windows PowerShell 5.1 rejects the manifest's empty "" key (Fusion format)
@@ -34,7 +50,7 @@ function Version-Of($dir) {
 }
 function Stop-App {
     # the standalone app runs as python.exe from its own folder; stop it so files can be replaced
-    Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+    Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($appDst, "OrdinalIgnoreCase") } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
@@ -85,7 +101,7 @@ if ($haveApp) {
     New-Item -ItemType Directory -Force -Path (Split-Path $appDst) | Out-Null
     Copy-Item -Recurse -Force $appSrc $appDst
     Copy-Item -Force (Join-Path $here "install.ps1") (Join-Path $appDst "install.ps1")
-    $py = Join-Path $appDst "python\python.exe"
+    $py = Join-Path $appDst "python\pythonw.exe"
     $icon = Join-Path $appDst "web\icon.ico"
     $sh = New-Object -ComObject WScript.Shell
     foreach ($l in @($startLnk, $deskLnk)) {
@@ -98,7 +114,7 @@ if ($haveApp) {
         $s.Save()
     }
     New-Item -Force -Path $uninstKey | Out-Null
-    $u = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$appDst\install.ps1`" -Uninstall"
+    $u = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$appDst\install.ps1`" -Uninstall -Gui"
     $props = @{ DisplayName = "TubeFab"; DisplayVersion = $v; Publisher = "Arc Industries Welding";
                 DisplayIcon = $icon; InstallLocation = $appDst; UninstallString = $u; NoModify = 1; NoRepair = 1 }
     foreach ($k in $props.Keys) {
@@ -107,6 +123,19 @@ if ($haveApp) {
     }
     $lines += "Standalone app $v  ->  $appDst"
     $lines += "   Start menu > TubeFab (or the desktop shortcut). Remove it in Settings > Apps."
+}
+if ($Gui) {
+    $msg = "TubeFab is installed.`n`n"
+    if ($haveAddin) { $msg += "Fusion add-in: start (or restart) Fusion and look for the TUBEFAB panel on the Design > Solid tab.`n`n" }
+    if ($haveApp) {
+        $msg += "Standalone app: Start menu > TubeFab, or the TubeFab icon on your desktop.`n`nStart TubeFab now?"
+        if ([System.Windows.Forms.MessageBox]::Show($msg, "TubeFab", "YesNo", "Information") -eq "Yes") {
+            Start-Process -FilePath (Join-Path $appDst "python\pythonw.exe") -ArgumentList "`"$appDst\tubefab_app.py`"" -WorkingDirectory $appDst
+        }
+    } else {
+        [System.Windows.Forms.MessageBox]::Show($msg, "TubeFab", "OK", "Information") | Out-Null
+    }
+    exit 0
 }
 Write-Host ""
 Say "TubeFab installed:" Green

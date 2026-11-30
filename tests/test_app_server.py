@@ -83,3 +83,13 @@ def test_round_trip(app):
     assert s == 200 and d[:2] == b"PK"
     s, d = req(port, "POST", "/api/scan", b"x", A.TOKEN, headers={"X-Filename": "evil.exe"})
     assert s == 400
+
+
+def test_settings_round_trip(app, tmp_path, monkeypatch):
+    A, port = app
+    monkeypatch.setattr(A, "data_dir", lambda: str(tmp_path))
+    body = json.dumps({"pack": "nhra-2026-cage", "weight": "3100", "struct": False, "evil": "x" * 10}).encode()
+    assert req(port, "POST", "/api/settings", body, A.TOKEN)[0] == 200
+    s, d = req(port, "GET", "/api/settings", token=A.TOKEN)
+    got = json.loads(d)
+    assert got == {"pack": "nhra-2026-cage", "weight": "3100", "struct": False}

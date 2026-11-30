@@ -38,16 +38,25 @@ async function boot() {
   opt($("up"), META.axes, "+Z");
   opt($("fwd"), [{ value: "auto", label: "auto (longest axis)" }].concat(META.axes), "auto");
   opt($("mat"), META.materials);
-  restore();
+  await restore();
   wire();
   setInterval(() => api("/api/beat", {}).catch(() => status("TubeFab has stopped - start it again.", true)), 15000);
   api("/api/beat", {}).catch(() => {});
 }
 
-/* settings persist between runs (this browser only) */
+/* settings persist between runs (kept by TubeFab in its own settings file) */
 const KEEP = ["pack", "level", "weight", "wunit", "up", "fwd", "drv", "seats", "gap", "mat", "stock", "job"];
-function save() { try { const o = {}; for (const k of KEEP) o[k] = $(k).value; o.struct = $("struct").checked; localStorage.setItem("tubefab", JSON.stringify(o)); } catch (e) {} }
-function restore() { try { const o = JSON.parse(localStorage.getItem("tubefab") || "{}"); for (const k of KEEP) if (o[k] != null) $(k).value = o[k]; if (o.struct != null) $("struct").checked = o.struct; } catch (e) {} }
+function save() {
+  const o = {}; for (const k of KEEP) o[k] = $(k).value; o.struct = $("struct").checked;
+  api("/api/settings", o).catch(() => {});
+}
+async function restore() {
+  try {
+    const o = await api("/api/settings");
+    for (const k of KEEP) if (o[k] != null && $(k)) $(k).value = o[k];
+    if (o.struct != null) $("struct").checked = !!o.struct;
+  } catch (e) {}
+}
 
 function wire() {
   const drop = $("drop");
@@ -66,7 +75,11 @@ function wire() {
   $("fit").addEventListener("click", e => { e.preventDefault(); Viewer.fit(); });
   $("about").addEventListener("click", e => { e.preventDefault(); $("modal").classList.remove("hidden"); });
   $("closemodal").addEventListener("click", () => $("modal").classList.add("hidden"));
-  $("quit").addEventListener("click", async () => { try { await api("/api/quit", {}); } catch (e) {} document.body.innerHTML = "<p style='padding:40px'>TubeFab has stopped. You can close this tab.</p>"; });
+  $("quit").addEventListener("click", async () => {
+    try { await api("/api/quit", {}); } catch (e) {}
+    window.close();                       // app windows opened by TubeFab can close themselves
+    document.body.innerHTML = "<p style='padding:40px'>TubeFab has stopped. You can close this window.</p>";
+  });
 }
 
 async function withBusy(msg, fn) {

@@ -178,10 +178,10 @@ TRY WITHOUT INSTALLING
 
 If Windows SmartScreen warns about the .cmd file: More info > Run anyway.
 
-The standalone app opens in your browser but runs only on this computer (127.0.0.1); nothing is
-uploaded.  It includes its own copy of Python (python.org Windows embeddable package,
-{EMBED_NOTE}), so nothing else needs to be installed.  Keep the black status window open while you work;
-it closes when you press Quit or close the browser tab.
+The standalone app opens in its own window (it uses the Microsoft Edge engine built into
+Windows; your normal browser is not used) and runs only on this computer; nothing is uploaded.
+It includes its own copy of Python (python.org Windows embeddable package, {EMBED_NOTE}), so
+nothing else needs to be installed.  Close the TubeFab window to stop it.
 
 LIMITS
   The structural check is a screening and sizing tool, not an approved homologation calculation
@@ -224,7 +224,7 @@ def build_windows(dist, embed_zip):
         _text(z, app + "python/LICENSE-Python.txt",
               "Python is distributed under the PSF License Agreement: https://docs.python.org/3/license.html\n")
         _text(z, app + "TubeFab.cmd",
-              "@echo off\r\n\"%~dp0python\\python.exe\" \"%~dp0tubefab_app.py\" %*\r\n")
+              "@echo off\r\nstart \"\" \"%~dp0python\\pythonw.exe\" \"%~dp0tubefab_app.py\" %*\r\n")
         w = os.path.join(ROOT, "installer", "windows")
         _add(z, os.path.join(w, "install.ps1"), top + "install.ps1")
         _text(z, top + "Install TubeFab.cmd",
@@ -234,7 +234,7 @@ def build_windows(dist, embed_zip):
               "@echo off\r\nrem Removes TubeFab (add-in and app). Your die library is kept.\r\n"
               "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0install.ps1\" -Uninstall\r\n")
         _text(z, top + "Run TubeFab (no install).cmd",
-              "@echo off\r\n\"%~dp0app\\python\\python.exe\" \"%~dp0app\\tubefab_app.py\"\r\n")
+              "@echo off\r\nstart \"\" \"%~dp0app\\python\\pythonw.exe\" \"%~dp0app\\tubefab_app.py\"\r\n")
         _text(z, top + "README.txt", readme_windows())
         _license(z, top)
     return p

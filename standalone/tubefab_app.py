@@ -1,10 +1,11 @@
 """TubeFab standalone - auto cage from a scan, without Fusion.
 
-    python tubefab_app.py            (or double-click the packaged TubeFab app)
+    pythonw tubefab_app.py           (or the TubeFab shortcut)
 
-Starts a small web server on this computer only (127.0.0.1) and opens the app in your
-browser.  Nothing is sent over the internet: the scan, the cage and the files stay on this
-machine.  Close the browser tab (or press Quit) and the app stops by itself.
+Opens TubeFab in its own app window (Microsoft Edge / Chrome "app mode": no tabs, no address
+bar, its own profile - your normal browser is not used).  If neither is installed it falls
+back to the default browser.  The UI talks to a small server on this computer only
+(127.0.0.1); nothing is sent over the internet.  Closing the window stops TubeFab.
 
 Security: the server binds to loopback only, checks the Host header (stops DNS-rebinding
 pages from reaching it) and requires a per-run random token on every API call (stops other
@@ -245,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "exts": list(scanio.EXTS), "export_dir": docs_dir(),
                                         "materials": ["Auto (per rulebook)", "DOM 1020", "4130 chromoly",
                                                       "E355", "Docol R8"]})
+            if u.path == "/api/settings":
+                return self._send(200, load_settings())
             if u.path == "/api/job":
                 j = S.job
                 if not j:
@@ -267,6 +270,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return self._err(401, "missing or bad token")
         try:
+            if u.path == "/api/settings":
+                save_settings(self._json_body())
+                return self._send(200, {"ok": True})
             if u.path == "/api/beat":
                 S.last_beat, S.seen_beat = time.time(), True
                 return self._send(200, {"ok": True})
@@ -337,6 +343,35 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), ctype)
 
 
+SETTINGS_KEYS = {"pack", "level", "weight", "wunit", "up", "fwd", "drv", "seats", "gap", "mat",
+                 "stock", "job", "struct"}
+
+
+def _settings_path():
+    return os.path.join(data_dir(), "settings.json")
+
+
+def load_settings():
+    try:
+        with open(_settings_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if k in SETTINGS_KEYS} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(d):
+    if not isinstance(d, dict):
+        raise ValueError("settings must be an object")
+    clean = {k: v for k, v in d.items() if k in SETTINGS_KEYS and isinstance(v, (str, int, float, bool))
+             and len(str(v)) < 200}
+    os.makedirs(data_dir(), exist_ok=True)
+    tmp = _settings_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(clean, f, indent=1)
+    os.replace(tmp, _settings_path())
+
+
 SERVER = {}
 
 
@@ -369,11 +404,98 @@ def free_port(preferred=8765):
     raise RuntimeError("no free port")
 
 
+def data_dir():
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "TubeFab")
+    return os.path.join(os.path.expanduser("~"), ".tubefab")
+
+
+def find_app_window_browser():
+    """A Chromium browser that can show a plain app window (Edge ships with Windows 10/11)."""
+    cands = []
+    if sys.platform.startswith("win"):
+        for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                cands += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                          os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        cands += ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                  "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    else:
+        for n in ("microsoft-edge", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+            w = shutil.which(n)
+            if w:
+                cands.append(w)
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
+def open_window(url):
+    """Open the UI in an app window.  Returns the window process (or None)."""
+    exe = find_app_window_browser()
+    if not exe:
+        webbrowser.open(url)
+        return None
+    profile = os.path.join(data_dir(), "window")
+    os.makedirs(profile, exist_ok=True)
+    # private mode: Edge would otherwise sign the window's profile into the Windows account and
+    # offer to sync it.  Settings are kept by the server instead (settings.json).
+    private = "--incognito" if "chrome" in os.path.basename(exe).lower() else "--inprivate"
+    args = [exe, private, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1480,940",
+            "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
+            "--disable-features=Translate,msEdgeSidebarV2,msHubApps"]
+    flags = 0x08000000 if sys.platform.startswith("win") else 0         # CREATE_NO_WINDOW
+    return subprocess.Popen(args, creationflags=flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _window_watch(proc):
+    """Stop when the app window closes.  If the window process hands off to an already
+    running one and exits at once, fall back to the page heartbeat."""
+    t0 = time.time()
+    proc.wait()
+    if time.time() - t0 > 4:
+        _shutdown()
+
+
+def _fatal(msg):
+    """No console under pythonw: log the error and show a Windows message box."""
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(os.path.join(data_dir(), "tubefab.log"), "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n{msg}\n")
+    except OSError:
+        pass
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, "TubeFab could not start:\n\n" + msg[-1500:], "TubeFab", 0x10)
+            return
+        except Exception:
+            pass
+    sys.stderr and print(msg, file=sys.stderr)
+
+
 def main(argv=None):
+    try:
+        return _main(argv)
+    except SystemExit:
+        raise
+    except Exception:
+        _fatal(traceback.format_exc())
+        return 1
+
+
+def _main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="TubeFab standalone")
     ap.add_argument("--port", type=int, default=0, help="port (default: 8765 or any free one)")
-    ap.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    ap.add_argument("--no-browser", action="store_true", help="do not open a window (server only)")
+    ap.add_argument("--browser", action="store_true", help="use the default browser instead of an app window")
     a = ap.parse_args(argv)
     port = a.port or free_port()
     ALLOWED_HOSTS.update({f"127.0.0.1:{port}", f"localhost:{port}"})
@@ -382,10 +504,15 @@ def main(argv=None):
     SERVER["srv"] = srv
     url = f"http://127.0.0.1:{port}/?t={TOKEN}"
     print(f"TubeFab {__version__} standalone running at\n  {url}\n"
-          "Keep this window open while you work; close the browser tab or press Quit to stop.", flush=True)
+          "Close the TubeFab window (or press Quit) to stop.", flush=True)
     threading.Thread(target=_idle_watch, daemon=True).start()
     if not a.no_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        if a.browser:
+            threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+        else:
+            proc = open_window(url)
+            if proc is not None:
+                threading.Thread(target=_window_watch, args=(proc,), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
