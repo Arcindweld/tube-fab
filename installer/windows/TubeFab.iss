@@ -32,6 +32,7 @@ UninstallDisplayIcon={app}\TubeFab.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile={#SrcRoot}\LICENSE
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 

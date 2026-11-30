@@ -303,3 +303,21 @@ dialog) and marked *auto*; set them with **Tag Members** before trusting a resul
 
 * The rulebook check measures the model against published numbers. It is not a structural analysis, a homologation or a sanctioning-body certification; the scrutineer has the final word and rulebooks change every season.
 * The CLR, clamp length and wall values in the default dies are generic starting points (`verified: false`). Measure your tooling.
+
+## License and disclaimers
+
+TubeFab is open source under the **MIT License** (see `LICENSE`), © 2026 Arc Industries Welding.
+You may use, change and share it, including commercially. Keep the copyright notice.
+
+**It is a design aid, not a certification.** Roll cages are safety equipment.
+* The structural check is a screening and sizing tool. It is not an approved homologation calculation and not a crash simulation.
+* The rulebook check compares the model with the rulebook numbers. The scrutineer or technical inspector has the final word.
+* Always build to the current official rulebook, use qualified welding, and have the cage inspected.
+* The software comes with no warranty (see `LICENSE`).
+
+TubeFab is not affiliated with or endorsed by Autodesk, the FIA, Formula DRIFT, SCCA, NASA, NHRA, AORC, Motorsport Australia, Motorsport UK, the American Rally Association or any other body named here. Their names are used only to identify the rulebook a check refers to. Rule packs hold numbers and section references, not rulebook text. Get the rulebook from its publisher.
+
+The Windows download includes the Python embeddable runtime from python.org, under the PSF License (`app/python/LICENSE.txt`).
+
+Contributions are welcome: see `CONTRIBUTING.md`. Report security problems privately: see `SECURITY.md`.
+
