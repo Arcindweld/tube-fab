@@ -150,3 +150,41 @@ def test_autocage_job_runs_off_the_main_thread(fake_adsk, monkeypatch):
     assert built == [threading.current_thread().name]
     assert C.JOB == {}                                        # progress closed, job cleared
     C.stop_jobs()
+
+
+class _In:
+    """Minimal command-inputs stand-in: dropdowns, bools and angle values by id."""
+    def __init__(self, **kw):
+        self.items = {}
+        for k, v in kw.items():
+            it = types.SimpleNamespace()
+            if isinstance(v, str):
+                it.selectedItem = types.SimpleNamespace(name=v)
+            else:
+                it.value = v
+            self.items[k] = it
+
+    def itemById(self, k):
+        return self.items.get(k)
+
+
+def test_addin_scan_frame_auto_orients_and_trims(fake_adsk):
+    """The add-in reads the scan with the same auto orient as the standalone app: a Y-up scan
+    comes out level with the right front; Flip and the Turn/Tip/Roll trims act on top."""
+    import math as m
+    from TubeFab.tubefab_fusion import commands_cagegen as C
+    sys.path.insert(0, __import__("os").path.dirname(__file__))
+    from synthetic_cabin import cabin_points
+    pts = [(x, z, -y) for x, y, z in cabin_points(25.0)]          # Z-up cabin saved Y-up
+    cache = {"key": 1}
+    up, fwd, _ = C.scan_frame(_In(up=C.AUTO_UP, fwd=C.AUTO_FWD, flip=False, turn=0.0, tip=0.0, roll=0.0), pts, cache)
+    assert max(abs(a - b) for a, b in zip(up, (0, 1, 0))) < 1e-3
+    assert max(abs(a - b) for a, b in zip(fwd, (0, 0, -1))) < 1e-3
+    up2, fwd2, _ = C.scan_frame(_In(up=C.AUTO_UP, fwd=C.AUTO_FWD, flip=True, turn=0.0, tip=0.0,
+                                    roll=m.radians(2.0)), pts, cache)
+    assert max(abs(a + b) for a, b in zip(fwd2, fwd)) < 1e-6                    # flipped
+    assert abs(m.degrees(m.acos(sum(a * b for a, b in zip(up, up2)))) - 2.0) < 1e-6   # rolled 2 deg
+    up3, fwd3, _ = C.scan_frame(_In(up="+Z", fwd=C.AUTO_FWD, flip=False, turn=0.0, tip=0.0, roll=0.0), pts, cache)
+    assert up3 == (0.0, 0.0, 1.0)                                               # manual axis still works
+    ext = C.frame_extent(pts, up, fwd)
+    assert abs(ext["L"] - 3000) < 40 and abs(ext["W"] - 1440) < 40 and abs(ext["H"] - 1180) < 40
