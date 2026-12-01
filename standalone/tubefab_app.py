@@ -98,21 +98,30 @@ def _display_points(pts):
     return {"center": c, "n": len(sel), "data": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
+def _auto_orient():
+    up, fwd, notes = scanio.auto_orient(S.pts)
+    return {"up": list(up), "forward": list(fwd), "notes": notes}
+
+
 def _scan_payload():
-    up = scanio.AXES["+Z"]
-    fw = scanio.auto_forward(S.pts, up)
-    return {"info": S.info, "points": _display_points(S.pts), "auto_forward": fw}
+    return {"info": S.info, "points": _display_points(S.pts), "orient": _auto_orient()}
 
 
 def _frame(d):
-    up = scanio.AXES[d.get("up") or "+Z"]
-    fw = d.get("forward") or "auto"
-    if fw == "auto":
-        fw = scanio.auto_forward(S.pts, up)
-    fwd = scanio.AXES[fw]
+    up, fwd = J.resolve_axes(d, S.pts)
     fi = J.frame_info(S.pts, up, fwd)
-    return {"up": up, "forward": fwd, "forward_name": fw, "length_mm": fi["f1"] - fi["f0"],
-            "f0": fi["f0"], "side": fi["side"], "s_mid": fi["s_mid"], "h0": fi["h0"], "h1": fi["h1"]}
+    return {"up": list(up), "forward": list(fwd), "length_mm": fi["f1"] - fi["f0"],
+            "f0": fi["f0"], "side": list(fi["side"]), "s_mid": fi["s_mid"], "h0": fi["h0"], "h1": fi["h1"],
+            "width_mm": fi["width"], "height_mm": fi["h1"] - fi["h0"]}
+
+
+def _floor(d):
+    p = d.get("point")
+    if not (isinstance(p, list) and len(p) == 3):
+        raise ValueError("pick a point on the floor")
+    n, rms, count = scanio.fit_plane(S.pts, tuple(float(c) for c in p), float(d.get("radius") or 150.0),
+                                     all_pts=S.pts)
+    return {"up": list(n), "rms_mm": round(rms, 2), "points": count}
 
 
 def _start_job(d, preview):
@@ -289,6 +298,14 @@ class Handler(BaseHTTPRequestHandler):
                 if S.pts is None:
                     raise ValueError("open a scan first")
                 return self._send(200, _frame(self._json_body()))
+            if u.path == "/api/orient/auto":
+                if S.pts is None:
+                    raise ValueError("open a scan first")
+                return self._send(200, _auto_orient())
+            if u.path == "/api/orient/floor":
+                if S.pts is None:
+                    raise ValueError("open a scan first")
+                return self._send(200, _floor(self._json_body()))
             if u.path == "/api/generate":
                 d = self._json_body()
                 return self._send(200, _start_job(d.get("options") or {}, bool(d.get("preview"))))
@@ -343,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), ctype)
 
 
-SETTINGS_KEYS = {"pack", "level", "weight", "wunit", "up", "fwd", "drv", "seats", "gap", "mat",
+SETTINGS_KEYS = {"pack", "level", "weight", "wunit", "drv", "seats", "gap", "mat",
                  "stock", "job", "struct"}
 
 

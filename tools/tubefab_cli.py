@@ -33,7 +33,8 @@ def autocage_main(argv):
     ap.add_argument("--kg", action="store_true", help="weight is in kg (default lb)")
     ap.add_argument("--units", default="auto", choices=["auto", "mm", "cm", "m", "in"],
                     help="scan units (default: guessed from the size)")
-    ap.add_argument("--up", default="+Z", choices=list(J.scanio.AXES))
+    ap.add_argument("--up", default="+Z", choices=["auto"] + list(J.scanio.AXES),
+                    help="up axis of the scan, or 'auto' to level it to the floor and guess the front")
     ap.add_argument("--forward", default="auto", choices=["auto"] + list(J.scanio.AXES))
     ap.add_argument("--driver", default="left", choices=["left", "right"])
     ap.add_argument("--station", type=float, help="main hoop station, mm forward of the scan's rear "

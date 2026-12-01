@@ -302,3 +302,246 @@ def write_stl(path, tris, name="TubeFab"):
             nx, ny, nz = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
             f.write(struct.pack("<12fH", nx / ln, ny / ln, nz / ln, *a, *b, *c, 0))
+
+
+# ---------------------------------------------------------------------------
+# orientation: principal axes, auto orient, floor plane fit
+# ---------------------------------------------------------------------------
+
+def _eig3(a):
+    """Eigen-decomposition of a symmetric 3x3 matrix (cyclic Jacobi).
+    Returns (values, vectors) with vectors[i] the unit eigenvector of values[i]."""
+    a = [row[:] for row in a]
+    v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    for _ in range(50):
+        off = a[0][1] ** 2 + a[0][2] ** 2 + a[1][2] ** 2
+        if off < 1e-18 * (a[0][0] ** 2 + a[1][1] ** 2 + a[2][2] ** 2 + 1e-30):
+            break
+        for p, q in ((0, 1), (0, 2), (1, 2)):
+            if abs(a[p][q]) < 1e-30:
+                continue
+            th = (a[q][q] - a[p][p]) / (2.0 * a[p][q])
+            t = (1.0 if th >= 0 else -1.0) / (abs(th) + math.sqrt(th * th + 1.0))
+            c = 1.0 / math.sqrt(t * t + 1.0)
+            s = t * c
+            for k in range(3):                          # A <- J^T A J
+                akp, akq = a[k][p], a[k][q]
+                a[k][p], a[k][q] = c * akp - s * akq, s * akp + c * akq
+            for k in range(3):
+                apk, aqk = a[p][k], a[q][k]
+                a[p][k], a[q][k] = c * apk - s * aqk, s * apk + c * aqk
+            for k in range(3):
+                vkp, vkq = v[k][p], v[k][q]
+                v[k][p], v[k][q] = c * vkp - s * vkq, s * vkp + c * vkq
+    vals = [a[i][i] for i in range(3)]
+    vecs = [(v[0][i], v[1][i], v[2][i]) for i in range(3)]
+    return vals, vecs
+
+
+def _thin_voxel(pts, voxel):
+    seen = {}
+    for p in pts:
+        k = (int(p[0] // voxel), int(p[1] // voxel), int(p[2] // voxel))
+        if k not in seen:
+            seen[k] = p
+    return list(seen.values())
+
+
+def _cov(pts):
+    n = float(len(pts))
+    c = [sum(p[i] for p in pts) / n for i in range(3)]
+    m = [[0.0] * 3 for _ in range(3)]
+    for p in pts:
+        d = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+        for i in range(3):
+            for j in range(i, 3):
+                m[i][j] += d[i] * d[j]
+    for i in range(3):
+        for j in range(i, 3):
+            m[i][j] /= n
+            m[j][i] = m[i][j]
+    return c, m
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _unit(a):
+    n = math.sqrt(_dot(a, a)) or 1.0
+    return (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _snap(v, deg=3.0):
+    """Snap a direction to the nearest coordinate axis when within `deg` degrees
+    (scanners often export already-level data; this removes PCA noise)."""
+    for k, a in AXES.items():
+        if _dot(v, a) >= math.cos(math.radians(deg)):
+            return a
+    return v
+
+
+def _span(vals, lo=0.02, hi=0.98):
+    s = sorted(vals)
+    return s[int(lo * (len(s) - 1))], s[int(hi * (len(s) - 1))]
+
+
+def auto_orient(pts):
+    """Best guess of (up, forward, notes) for a car-interior scan, in scan coordinates.
+
+    * Axes from the principal directions of a 25 mm-thinned cloud: the longest spread
+      is the car's length; of the other two, the shorter extent is the height
+      (a cabin is wider than it is tall).  Axes within 3 deg of X/Y/Z snap to them.
+    * Up sign: seats, dash and console put more of the scan in the lower half, while
+      the roof is a thin shell, so the point centroid sits below mid-height.
+    * Forward sign: the windscreen is longer and more raked than the rear window, so
+      the roof's centre sits behind the floor's centre.
+    The signs are heuristics: the app shows UP and FRONT so the user can flip them."""
+    sample = _thin_voxel(pts, 25.0)
+    if len(sample) < 50:
+        raise ScanError("too few points to orient")
+    c, m = _cov(sample)
+    _, vecs = _eig3(m)
+    ext = []
+    for v in vecs:
+        lo, hi = _span([_dot(p, v) for p in sample])
+        ext.append(hi - lo)
+    order = sorted(range(3), key=lambda i: -ext[i])
+    fwd = _snap(_unit(vecs[order[0]]))
+    a, b = order[1], order[2]
+    up = vecs[b] if ext[b] <= ext[a] else vecs[a]
+    up = _snap(_unit(up))
+    up = _unit(tuple(up[i] - fwd[i] * _dot(up, fwd) for i in range(3)))    # exactly perpendicular
+    notes = []
+    # Up sign: a car narrows towards the roof (tumblehome) and the roof is shorter than the
+    # floor (raked windscreen and rear window), so the narrower, shorter end is the top.
+    side = _unit(_cross(fwd, up))
+    hv = [_dot(p, up) for p in sample]
+    h0, h1 = _span(hv)
+    tb = 0.15 * (h1 - h0)
+
+    def spans(sel):
+        if len(sel) < 20:
+            return None
+        a0, a1 = _span([_dot(p, side) for p in sel], 0.05, 0.95)
+        b0, b1 = _span([_dot(p, fwd) for p in sel], 0.05, 0.95)
+        return a1 - a0, b1 - b0
+    top = spans([p for p, h in zip(sample, hv) if h > h1 - tb])
+    bot = spans([p for p, h in zip(sample, hv) if h < h0 + tb])
+    score = 0.0
+    if top and bot:
+        score = (bot[0] - top[0]) / max(bot[0], top[0]) + (bot[1] - top[1]) / max(bot[1], top[1])
+    hc = sum(hv) / len(hv)
+    score += 0.5 * ((h0 + h1) / 2 - hc) / (h1 - h0)     # mass low (seats, dash): weaker cue
+    if score < 0:
+        up = (-up[0], -up[1], -up[2])
+        h0, h1 = -h1, -h0
+        hv = [-h for h in hv]
+    if abs(score) < 0.05:
+        notes.append("up/down was a close call - check that the floor is at the bottom")
+    up = level_to_floor(sample, up)
+    up, fwd = orthonormal(up, fwd)
+    fwd = refine_heading(sample, up, fwd)
+    # Forward sign (on the levelled scan): the windscreen is longer and more raked than the
+    # rear window, so the roof's centre sits behind the floor's centre.
+    hv = [_dot(p, up) for p in sample]
+    h0, h1 = _span(hv)
+    band = 0.25 * (h1 - h0)
+    roof = [_dot(p, fwd) for p, h in zip(sample, hv) if h > h1 - band]
+    floor = [_dot(p, fwd) for p, h in zip(sample, hv) if h < h0 + band]
+    if roof and floor:
+        rf = sum(roof) / len(roof)
+        ff = sum(floor) / len(floor)
+        if rf > ff:
+            fwd = (-fwd[0], -fwd[1], -fwd[2])
+        if abs(rf - ff) < 25.0:
+            notes.append("front/back was a close call - check the FRONT arrow")
+    else:
+        notes.append("could not tell front from back - check the FRONT arrow")
+    return up, fwd, notes
+
+
+def refine_heading(pts, up, fwd, span_deg=8.0):
+    """Square the heading to the side walls: on the levelled scan, the forward direction that
+    makes the cabin narrowest (98th-2nd percentile across the car) is parallel to the doors.
+    Coarse-to-fine search within +-span_deg of the current heading."""
+    side0 = _unit(_cross(fwd, up))
+
+    def heading(deg):
+        t = math.radians(deg)
+        return tuple(fwd[i] * math.cos(t) + side0[i] * math.sin(t) for i in range(3))
+
+    def width(deg):
+        s = _cross(heading(deg), up)
+        lo, hi = _span([_dot(p, s) for p in pts], 0.02, 0.98)
+        return hi - lo
+    best = 0.0
+    for step, half in ((1.0, span_deg), (0.1, 1.0), (0.01, 0.1)):
+        c = best
+        n = int(round(half / step))
+        best = min((c + k * step for k in range(-n, n + 1)), key=width)
+    return _snap(_unit(heading(best)), 0.2)
+
+
+def level_to_floor(pts, up, band=0.08, keep_mm=20.0, max_tilt_deg=12.0):
+    """Refine `up` so the floor is level: fit a plane to the lowest band of points, drop
+    points more than keep_mm off it (tunnel, seat rails, pedals) and refit, three times.
+    Rejects the result if it would tilt the scan more than max_tilt_deg (no clear floor)."""
+    hv = [_dot(p, up) for p in pts]
+    h0, h1 = _span(hv)
+    cut = h0 + band * (h1 - h0)
+    sel = [p for p, h in zip(pts, hv) if h <= cut]
+    n = up
+    for _ in range(3):
+        if len(sel) < 30:
+            return up
+        c, m = _cov(sel)
+        vals, vecs = _eig3(m)
+        k = min(range(3), key=lambda i: vals[i])
+        n = _unit(vecs[k])
+        if _dot(n, up) < 0:
+            n = (-n[0], -n[1], -n[2])
+        d0 = _dot(c, n)
+        sel = [p for p in sel if abs(_dot(p, n) - d0) <= keep_mm]
+    if _dot(n, up) < math.cos(math.radians(max_tilt_deg)):
+        return up
+    return _snap(n, 0.5)
+
+def fit_plane(pts, center, radius=150.0, up_hint=None, all_pts=None):
+    """Least-squares plane through the scan points within `radius` of `center`.
+    Returns (normal, rms_mm, count).  With all_pts the normal points to the side holding
+    most of the scan (the picked surface is the floor); otherwise it agrees with up_hint."""
+    r2 = radius * radius
+    near = [p for p in pts if (p[0] - center[0]) ** 2 + (p[1] - center[1]) ** 2 + (p[2] - center[2]) ** 2 <= r2]
+    if len(near) < 12:
+        raise ScanError("not enough scan points there - click on a larger flat area of the floor")
+    near = _thin_voxel(near, 3.0)
+    c, m = _cov(near)
+    vals, vecs = _eig3(m)
+    i = min(range(3), key=lambda k: vals[k])
+    n = _unit(vecs[i])
+    if all_pts is not None:
+        # the floor is at the bottom: most of the scan lies on the up side of it
+        d0 = _dot(c, n)
+        samp = all_pts[:: max(1, len(all_pts) // 20000)]
+        above = sum(1 for p in samp if _dot(p, n) > d0 + 20.0)
+        below = sum(1 for p in samp if _dot(p, n) < d0 - 20.0)
+        if below > above:
+            n = (-n[0], -n[1], -n[2])
+    elif up_hint is not None and _dot(n, up_hint) < 0:
+        n = (-n[0], -n[1], -n[2])
+    rms = math.sqrt(max(vals[i], 0.0))
+    return n, rms, len(near)
+
+
+def orthonormal(up, fwd):
+    """Up as given; forward made perpendicular to it."""
+    u = _unit(up)
+    f = tuple(fwd[i] - u[i] * _dot(fwd, u) for i in range(3))
+    if _dot(f, f) < 1e-9:
+        raise ScanError("forward is parallel to up")
+    return u, _unit(f)

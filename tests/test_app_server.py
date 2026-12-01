@@ -62,7 +62,14 @@ def test_round_trip(app):
     s, d = req(port, "POST", "/api/scan", body, A.TOKEN, headers={"X-Filename": "cab.xyz"})
     assert s == 200, d
     scan = json.loads(d)
-    assert scan["info"]["unit"] == "mm" and scan["auto_forward"] == "+Y"
+    assert scan["info"]["unit"] == "mm"
+    o = scan["orient"]
+    assert max(abs(a - b) for a, b in zip(o["up"], (0, 0, 1))) < 0.01
+    assert max(abs(a - b) for a, b in zip(o["forward"], (0, 1, 0))) < 0.01
+    s, d = req(port, "POST", "/api/orient/floor", json.dumps({"point": [-300, 400, 0]}).encode(), A.TOKEN)
+    assert s == 200 and json.loads(d)["up"][2] > 0.999
+    s, d = req(port, "POST", "/api/frame", json.dumps({"up": o["up"], "forward": o["forward"]}).encode(), A.TOKEN)
+    assert s == 200 and abs(json.loads(d)["length_mm"] - 3000) < 50
     s, d = req(port, "POST", "/api/generate", json.dumps(
         {"options": {"pack": "scca-tt-2026-bar", "level": "rollbar", "weight": 2800, "station_mm": 750},
          "preview": True}).encode(), A.TOKEN)

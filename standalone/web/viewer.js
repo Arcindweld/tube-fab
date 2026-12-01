@@ -34,6 +34,7 @@ const Viewer = (() => {
   let center = [0, 0, 0], basis = M.ident(), radius = 2000;
   let yaw = -0.7, pitch = 0.35, dist = 5000, pan = [0, 0];
   let pts = null, tubes = [], ghosts = null, plane = null;
+  let guides = null, frontLabel = null, clickHandler = null, seeThrough = false;
 
   function shader(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -78,9 +79,72 @@ const Viewer = (() => {
     // rows of the basis: screen X = right, Y = up, Z = -forward (camera looks at +forward by default)
     const u = V.unit(up), f = V.unit(fwd), r = V.cross(f, u);
     basis = [r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, 0, 0, 0, 1];
-    basis.up = u;
+    basis.up = u; basis.fwd = f; basis.right = r;
+    heightRange();
+    buildGuides();
     draw();
   }
+
+  /* floor grid (250 mm squares) at the scan's floor level and a FRONT arrow, both in the
+     vehicle frame, so a correctly oriented scan sits flat on the grid with the arrow
+     pointing at the windscreen */
+  function buildGuides() {
+    if (!pts || !basis.up) { guides = null; return; }
+    const u = basis.up, f = basis.fwd, r = basis.right, P = pts.raw;
+    const fs = [], rs = [], hs = [];
+    for (let i = 0; i < pts.n; i += 5) {
+      const x = P[3*i], y = P[3*i+1], z = P[3*i+2];
+      fs.push(x*f[0] + y*f[1] + z*f[2]); rs.push(x*r[0] + y*r[1] + z*r[2]); hs.push(x*u[0] + y*u[1] + z*u[2]);
+    }
+    const q = (a, t) => { a.sort((m, n) => m - n); return a[Math.floor(t * (a.length - 1))]; };
+    const f0 = q(fs, 0.01), f1 = q(fs, 0.99), r0 = q(rs, 0.01), r1 = q(rs, 0.99), h0 = q(hs, 0.02);
+    const W = (a, b, h) => [f[0]*a + r[0]*b + u[0]*h, f[1]*a + r[1]*b + u[1]*h, f[2]*a + r[2]*b + u[2]*h];
+    const step = 250, g = [];
+    const fa = Math.floor(f0 / step) * step - step, fb = Math.ceil(f1 / step) * step + step;
+    const ra = Math.floor(r0 / step) * step - step, rb = Math.ceil(r1 / step) * step + step;
+    for (let a = fa; a <= fb + 1; a += step) g.push(...W(a, ra, h0), ...W(a, rb, h0));
+    for (let b = ra; b <= rb + 1; b += step) g.push(...W(fa, b, h0), ...W(fb, b, h0));
+    const tipF = fb + 350, base = (f0 + f1) / 2, hw = 120;
+    const arrow = [...W(base, 0, h0), ...W(tipF, 0, h0),
+                   ...W(tipF, 0, h0), ...W(tipF - 220, -hw, h0),
+                   ...W(tipF, 0, h0), ...W(tipF - 220, hw, h0)];
+    const up = [...W(base, 0, h0), ...W(base, 0, h0 + 300)];
+    if (!guides) guides = { gb: gl.createBuffer(), ab: gl.createBuffer(), ub: gl.createBuffer() };
+    gl.bindBuffer(gl.ARRAY_BUFFER, guides.gb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, guides.ab); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arrow), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, guides.ub); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(up), gl.STATIC_DRAW);
+    guides.gn = g.length / 3; guides.tip = W(tipF + 40, 0, h0);
+  }
+
+  function setLabel(el) { frontLabel = el; }
+  function onClick(fn) { clickHandler = fn; }
+
+  /* screen point (client coords) -> nearest visible scan point in scan coordinates */
+  function setSeeThrough(on) { seeThrough = !!on; draw(); }
+
+  /* lowest=true: of the points under the cursor take the lowest along "up" (the floor,
+     seen through the roof); otherwise the one nearest the camera */
+  function pick(cx, cy, radiusPx = 9, lowest = false) {
+    if (!pts) return null;
+    const rect = canvas.getBoundingClientRect(), x = cx - rect.left, y = cy - rect.top;
+    const W = rect.width, H = rect.height, m = mats().mvp, P = pts.raw;
+    let best = null, bestZ = Infinity;
+    for (let i = 0; i < pts.n; i++) {
+      const px = P[3*i], py = P[3*i+1], pz = P[3*i+2];
+      const cw = m[3]*px + m[7]*py + m[11]*pz + m[15];
+      if (cw <= 0) continue;
+      const sx = ((m[0]*px + m[4]*py + m[8]*pz + m[12]) / cw + 1) / 2 * W;
+      const sy = (1 - (m[1]*px + m[5]*py + m[9]*pz + m[13]) / cw) / 2 * H;
+      if (Math.abs(sx - x) > radiusPx || Math.abs(sy - y) > radiusPx) continue;
+      const z = lowest && basis.up ? px*basis.up[0] + py*basis.up[1] + pz*basis.up[2]
+                               : (m[2]*px + m[6]*py + m[10]*pz + m[14]) / cw;
+      if (z < bestZ) { bestZ = z; best = [px + center[0], py + center[1], pz + center[2]]; }
+    }
+    return best;
+  }
+
+  const VIEWS = { iso: [-0.7, 0.35], front: [Math.PI, 0.05], side: [Math.PI / 2, 0.05], top: [0, Math.PI / 2 - 0.001], rear: [0, 0.05] };
+  function view(name) { const v = VIEWS[name] || VIEWS.iso; yaw = v[0]; pitch = v[1]; pan = [0, 0]; dist = radius * 2.6; draw(); }
 
   function setPoints(data, n, c) {
     center = c;
@@ -95,6 +159,7 @@ const Viewer = (() => {
     gl.bindBuffer(gl.ARRAY_BUFFER, pts.buf); gl.bufferData(gl.ARRAY_BUFFER, f, gl.STATIC_DRAW);
     pts.raw = f;
     tubes = []; ghosts = null; plane = null;
+    buildGuides();
     fit();
   }
 
@@ -210,9 +275,10 @@ const Viewer = (() => {
         gl.uniform1f(gl.getUniformLocation(progPts, "h0"), pts.h[0]);
         gl.uniform1f(gl.getUniformLocation(progPts, "h1"), pts.h[1]);
         gl.uniform3fv(gl.getUniformLocation(progPts, "up"), basis.up || [0, 0, 1]);
-        gl.uniform1f(gl.getUniformLocation(progPts, "alpha"), tubes.length ? 0.28 : 1.0);
+        const thin = tubes.length || seeThrough;
+        gl.uniform1f(gl.getUniformLocation(progPts, "alpha"), thin ? 0.28 : 1.0);
         attr(progPts, "p", pts.buf);
-        if (tubes.length) {        // scan see-through once there are tubes (like the add-in)
+        if (thin) {        // scan see-through once there are tubes (like the add-in)
           gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
         }
         gl.drawArrays(gl.POINTS, 0, pts.n);
@@ -220,6 +286,31 @@ const Viewer = (() => {
       }
       gl.useProgram(progLine);
       gl.uniformMatrix4fv(gl.getUniformLocation(progLine, "mvp"), false, mvp);
+      if (guides) {
+        gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform4fv(gl.getUniformLocation(progLine, "col"), [0.6, 0.65, 0.7, 0.28]);
+        attr(progLine, "p", guides.gb); gl.drawArrays(gl.LINES, 0, guides.gn);
+        gl.disable(gl.BLEND);
+        gl.uniform4fv(gl.getUniformLocation(progLine, "col"), [0, 1, 0.1, 1]);
+        attr(progLine, "p", guides.ab); gl.drawArrays(gl.LINES, 0, 6);
+        gl.uniform4fv(gl.getUniformLocation(progLine, "col"), [0.4, 0.75, 1, 1]);
+        attr(progLine, "p", guides.ub); gl.drawArrays(gl.LINES, 0, 2);
+      }
+      if (frontLabel) {
+        let shown = false;
+        if (guides && guides.tip) {
+          const t = guides.tip, cw = mvp[3]*t[0] + mvp[7]*t[1] + mvp[11]*t[2] + mvp[15];
+          if (cw > 0) {
+            const sx = ((mvp[0]*t[0] + mvp[4]*t[1] + mvp[8]*t[2] + mvp[12]) / cw + 1) / 2 * canvas.clientWidth;
+            const sy = (1 - (mvp[1]*t[0] + mvp[5]*t[1] + mvp[9]*t[2] + mvp[13]) / cw) / 2 * canvas.clientHeight;
+            const W = canvas.clientWidth, H = canvas.clientHeight;
+            if (sx > 24 && sx < W - 24 && sy > 12 && sy < H - 12) {
+              frontLabel.style.left = sx + "px"; frontLabel.style.top = sy + "px"; shown = true;
+            }
+          }
+        }
+        frontLabel.style.display = shown ? "block" : "none";
+      }
       if (ghosts) {
         gl.uniform4fv(gl.getUniformLocation(progLine, "col"), [0.55, 1, 0.85, 1]);
         attr(progLine, "p", ghosts.buf); gl.drawArrays(gl.LINES, 0, ghosts.n);
@@ -244,8 +335,13 @@ const Viewer = (() => {
   function bindMouse() {
     let drag = null;
     canvas.addEventListener("contextmenu", e => e.preventDefault());
-    canvas.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey || e.button === 1 }; canvas.style.cursor = "grabbing"; });
-    window.addEventListener("mouseup", () => { drag = null; canvas.style.cursor = "grab"; });
+    let down = null;
+    canvas.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey || e.button === 1 }; down = { x: e.clientX, y: e.clientY, b: e.button }; canvas.style.cursor = "grabbing"; });
+    window.addEventListener("mouseup", e => {
+      drag = null; canvas.style.cursor = "";
+      if (down && down.b === 0 && Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) < 5 && clickHandler) clickHandler(e.clientX, e.clientY);
+      down = null;
+    });
     window.addEventListener("mousemove", e => {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
@@ -256,5 +352,5 @@ const Viewer = (() => {
     canvas.addEventListener("wheel", e => { e.preventDefault(); dist *= Math.exp(e.deltaY * 0.0012); dist = Math.max(radius * 0.15, Math.min(radius * 12, dist)); draw(); }, { passive: false });
   }
 
-  return { init, setUp, setPoints, setTubes, setGhosts, setPlane, fit, draw };
+  return { init, setUp, setPoints, setTubes, setGhosts, setPlane, fit, draw, view, pick, onClick, setLabel, setSeeThrough };
 })();

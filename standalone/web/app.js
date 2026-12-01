@@ -5,6 +5,8 @@ const TOKEN = new URLSearchParams(location.search).get("t") || "";
 const $ = id => document.getElementById(id);
 const MM_IN = 25.4;
 let META = null, FRAME = null, SCAN = null, BUSY = false, HAVE_CAGE = false;
+let ORIENT = null;            // { up, fwd } unit vectors in scan coordinates
+let PICKING = false;
 
 async function api(path, body, raw) {
   const opt = { method: (body === undefined && !raw) ? "GET" : "POST", headers: { "X-TubeFab-Token": TOKEN } };
@@ -35,8 +37,6 @@ async function boot() {
   $("expdir").textContent = META.export_dir;
   opt($("pack"), META.purposes.map(p => ({ value: p.id, label: p.label + (p.confidence === "partial" ? " (partial)" : "") })), "fd-pro-2026");
   opt($("unit"), [{ value: "auto", label: "auto" }].concat(META.units.map(u => ({ value: u, label: u }))));
-  opt($("up"), META.axes, "+Z");
-  opt($("fwd"), [{ value: "auto", label: "auto (longest axis)" }].concat(META.axes), "auto");
   opt($("mat"), META.materials);
   await restore();
   wire();
@@ -45,7 +45,7 @@ async function boot() {
 }
 
 /* settings persist between runs (kept by TubeFab in its own settings file) */
-const KEEP = ["pack", "level", "weight", "wunit", "up", "fwd", "drv", "seats", "gap", "mat", "stock", "job"];
+const KEEP = ["pack", "level", "weight", "wunit", "drv", "seats", "gap", "mat", "stock", "job"];
 function save() {
   const o = {}; for (const k of KEEP) o[k] = $(k).value; o.struct = $("struct").checked;
   api("/api/settings", o).catch(() => {});
@@ -65,7 +65,18 @@ function wire() {
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
   drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); });
   $("unit").addEventListener("change", async () => { await withBusy("Converting units", async () => showScan(await api("/api/units", { unit: $("unit").value }))); });
-  for (const k of ["up", "fwd"]) $(k).addEventListener("change", () => { save(); refreshFrame(); });
+  $("o-auto").addEventListener("click", autoOrient);
+  $("o-floor").addEventListener("click", () => setPicking(!PICKING));
+  $("pickcancel").addEventListener("click", e => { e.preventDefault(); setPicking(false); });
+  $("o-flipf").addEventListener("click", () => { setOrient(ORIENT.up, neg(ORIENT.fwd), true); });
+  $("o-flipu").addEventListener("click", () => { setOrient(neg(ORIENT.up), ORIENT.fwd); });
+  for (const b of document.querySelectorAll("table.rot button")) {
+    b.addEventListener("click", () => { const [ax, deg] = b.dataset.r.split(","); rotateOrient(ax, +deg); });
+  }
+  for (const b of document.querySelectorAll(".orow.views button")) b.addEventListener("click", () => Viewer.view(b.dataset.v));
+  Viewer.setLabel($("frontlabel"));
+  Viewer.onClick(floorClick);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && PICKING) setPicking(false); });
   for (const k of KEEP) $(k).addEventListener("change", save);
   $("struct").addEventListener("change", save);
   $("station").addEventListener("input", stationMoved);
@@ -113,27 +124,105 @@ function showScan(s) {
   const i = s.info, sz = i.size_mm;
   $("scaninfo").innerHTML = `<b>${esc(i.file)}</b><br>${i.points.toLocaleString()} points &middot; units <b>${i.unit}</b>` +
     (i.unit !== i.unit_guess ? ` (guess ${i.unit_guess})` : " (guessed from size)") +
-    `<br>${(sz[0] / MM_IN).toFixed(1)} x ${(sz[1] / MM_IN).toFixed(1)} x ${(sz[2] / MM_IN).toFixed(1)} in` +
-    `<br>${sz[0].toFixed(0)} x ${sz[1].toFixed(0)} x ${sz[2].toFixed(0)} mm` +
-    `<br><span class="muted">Check the size: a car cabin is roughly 55 x 120 x 45 in.</span>`;
+    `<br><span id="dims">-</span>`;
   $("scaninfo").classList.remove("hidden"); $("unitrow").classList.remove("hidden");
   $("dropmsg").innerHTML = `Open a different scan<br><small>${META.exts.join(" ")}</small>`;
   Viewer.setPoints(s.points.data, s.points.n, s.points.center);
   Viewer.setTubes([], 12.7); Viewer.setGhosts([]);
+  $("orientbox").classList.remove("hidden");
+  ORIENT = orthonormal(s.orient.up, s.orient.forward);
+  Viewer.setUp(ORIENT.up, ORIENT.fwd);
+  Viewer.view("iso");
+  showOrientNote(s.orient.notes, "Auto oriented: levelled to the floor. Check the arrow points to the front.");
   buttons();
   refreshFrame(true);
 }
 
-async function refreshFrame(resetStation) {
-  if (!SCAN) return;
+/* ---- orientation ------------------------------------------------------------------ */
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const neg = a => [-a[0], -a[1], -a[2]];
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const unit = a => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/n, a[1]/n, a[2]/n]; };
+function rotv(v, k, deg) {                 // Rodrigues: rotate v about unit axis k
+  const t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), kv = cross(k, v), d = dot(k, v);
+  return [0, 1, 2].map(i => v[i]*c + kv[i]*s + k[i]*d*(1 - c));
+}
+function orthonormal(up, fwd) {
+  const u = unit(up), f = unit([0, 1, 2].map(i => fwd[i] - u[i] * dot(fwd, u)));
+  return { up: u, fwd: f };
+}
+/* the buttons turn the SCAN: rotate the vehicle frame the opposite way about its own axis */
+function rotateOrient(ax, deg) {
+  if (!ORIENT) return;
+  const { up, fwd } = ORIENT, right = unit(cross(fwd, up));
+  const k = ax === "yaw" ? up : ax === "pitch" ? right : fwd;
+  setOrient(rotv(up, k, -deg), rotv(fwd, k, -deg), ax === "yaw" && Math.abs(deg) === 180);
+}
+let frameTimer = null;
+function setOrient(up, fwd, flippedLength) {
+  ORIENT = orthonormal(up, fwd);
+  Viewer.setUp(ORIENT.up, ORIENT.fwd);
+  if (HAVE_CAGE) markStale();
+  const st = $("station");
+  const frac = st.max > 0 ? +st.value / +st.max : 0.42;
+  clearTimeout(frameTimer);
+  frameTimer = setTimeout(() => refreshFrame(false, flippedLength ? 1 - frac : frac), 120);
+}
+function markStale() {
+  HAVE_CAGE = false;
+  Viewer.setTubes([], 12.7); Viewer.setGhosts([]);
+  $("results").classList.add("hidden"); $("exportbox").classList.add("hidden"); $("legend").classList.add("hidden");
+  status("Orientation changed - generate the cage again.");
+  buttons();
+}
+async function autoOrient() {
   try {
-    FRAME = await api("/api/frame", { up: $("up").value, forward: $("fwd").value });
+    const o = await api("/api/orient/auto", {});
+    showOrientNote(o.notes, "Auto oriented: levelled to the floor.");
+    setOrient(o.up, o.forward);
+  } catch (e) { status(e.message, true); }
+}
+function showOrientNote(notes, ok) {
+  const n = $("orientnote");
+  n.innerHTML = notes && notes.length ? "<b style='color:var(--amber)'>Check:</b> " + notes.map(esc).join("<br>")
+                                      : esc(ok);
+  n.classList.remove("hidden");
+}
+function setPicking(on) {
+  PICKING = on && !!SCAN;
+  $("o-floor").classList.toggle("active", PICKING);
+  $("pickhint").classList.toggle("hidden", !PICKING);
+  $("viewwrap").classList.toggle("picking", PICKING);
+  Viewer.setSeeThrough(PICKING);
+  if (PICKING) Viewer.view("top");
+}
+async function floorClick(x, y) {
+  if (!PICKING) return;
+  const p = Viewer.pick(x, y, 9, true);
+  if (!p) { status("No scan point there - click right on the floor.", true); return; }
+  setPicking(false);
+  try {
+    const r = await api("/api/orient/floor", { point: p });
+    // keep the current heading: project forward onto the new floor plane
+    setOrient(r.up, ORIENT.fwd);
+    showOrientNote([], `Levelled to the floor you picked (flat to ${r.rms_mm.toFixed(1)} mm RMS over ${r.points} points).`);
+  } catch (e) { status(e.message, true); }
+}
+
+async function refreshFrame(resetStation, frac) {
+  if (!SCAN || !ORIENT) return;
+  try {
+    FRAME = await api("/api/frame", { up: ORIENT.up, forward: ORIENT.fwd });
   } catch (e) { status(e.message, true); return; }
-  Viewer.setUp(FRAME.up, FRAME.forward);
   const st = $("station");
   st.max = Math.round(FRAME.length_mm);
+  const L = FRAME.length_mm, Wd = FRAME.width_mm, Hh = FRAME.height_mm;
+  if ($("dims")) $("dims").innerHTML =
+    `Length &times; width &times; height:<br>${(L / MM_IN).toFixed(1)} &times; ${(Wd / MM_IN).toFixed(1)} &times; ${(Hh / MM_IN).toFixed(1)} in` +
+    ` &nbsp;(${L.toFixed(0)} &times; ${Wd.toFixed(0)} &times; ${Hh.toFixed(0)} mm)` +
+    `<br><span class="muted">A car cabin is roughly 120 &times; 55 &times; 45 in. Very different? Check the scan units or the orientation.</span>`;
   if (resetStation) st.value = Math.round(0.42 * FRAME.length_mm);
-  Viewer.fit();
+  else if (frac !== undefined) st.value = Math.round(Math.min(1, Math.max(0, frac)) * FRAME.length_mm);
   stationMoved();
 }
 
@@ -147,7 +236,7 @@ function stationMoved() {
 function options() {
   return {
     pack: $("pack").value, level: $("level").value, weight: +$("weight").value || null, weight_unit: $("wunit").value,
-    gap_mm: (+$("gap").value || 0) * MM_IN, up: $("up").value, forward: $("fwd").value, driver_side: $("drv").value,
+    gap_mm: (+$("gap").value || 0) * MM_IN, up: ORIENT.up, forward: ORIENT.fwd, driver_side: $("drv").value,
     station_mm: +$("station").value, seats: +$("seats").value, material: $("mat").value,
     stock: $("stock").value, structural: $("struct").checked,
   };

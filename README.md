@@ -31,17 +31,25 @@ The die library is shared by the add-in and the standalone app: `%APPDATA%\TubeF
 `standalone/tubefab_app.py` runs the same engine as the add-in in its own app window. On Windows it uses the Microsoft Edge engine built into Windows in private app mode, so there are no tabs and no address bar, and your browser and accounts are not used. On Mac or Linux it uses Chrome or Edge if installed, otherwise the default browser. The window talks to a local server on 127.0.0.1 with a per-run token, and nothing is uploaded. Closing the window stops TubeFab.
 
 1. Open a scan: STL, OBJ, PLY, XYZ, PTS or CSV. The units are guessed from the size, and you can override them.
-2. Choose what the car is for (the rulebook), the structure level and the vehicle weight.
-3. Slide the green plane to the B-pillar (the main hoop station).
-4. Press **Preview** for a quick fit, or **Generate cage** to fit, size with the FIA load-case pushover and check against the rulebook.
-5. **Export shop files** writes these to `Documents/TubeFab/<job>_<date>`:
+2. **Orient the scan.** TubeFab levels the scan to the floor and guesses the front automatically, so the floor should sit flat on the grid and the green FRONT arrow should point at the windscreen. If it doesn't:
+   * **Flip front/back** or **Upside down** fixes a reversed guess in one click.
+   * **Turn / Tip / Roll** rotate the scan by 90° or 1°.
+   * **Pick floor**, then click a flat part of the floor, levels the scan exactly to it.
+   * The **Front / Side / Top** views make it easy to check.
+
+   The panel shows the oriented length × width × height. A car cabin is about 120 × 55 × 45 in; if yours is very different, check the units or the orientation. A scan that does not read as an upright cabin is refused with an explanation, rather than given a wrong cage.
+3. Choose what the car is for (the rulebook), the structure level and the vehicle weight.
+4. Slide the green plane to the B-pillar (the main hoop station).
+5. Press **Preview** for a quick fit, or **Generate cage** to fit, size with the FIA load-case pushover and check against the rulebook.
+6. **Export shop files** writes these to `Documents/TubeFab/<job>_<date>`:
    * the shop packet PDF, 1:1 wraps, DXF and G-code
    * the rulebook report and the auto-cage report
    * a tube STL
    * a `.tubefab.json` file. Open it in Fusion with **TubeFab > Import Project** for solid tubes, copes and STEP.
 
 Command line, with no browser:
-`python tools/tubefab_cli.py autocage scan.stl --purpose fd-pro-2026 --weight 2800 --station 1260 -o out`
+`python tools/tubefab_cli.py autocage scan.stl --purpose fd-pro-2026 --weight 2800 --up auto --station 1260 -o out`
+(`--up auto` levels and orients the scan automatically).
 (`--list` shows the rulebook ids).
 
 ## Building a release (maintainers)

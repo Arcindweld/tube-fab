@@ -6,7 +6,7 @@
   "description": {
     "": "TubeFab: auto roll cage from a scan, rulebook and structural checks, and design, cope, bend and cut round tube (roll cages, chassis, frames)."
   },
-  "version": "0.5.0",
+  "version": "0.5.1",
   "runOnStartup": true,
   "supportedOS": "windows|mac",
   "editEnabled": true

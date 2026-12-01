@@ -209,6 +209,20 @@ class Cabin:
         hi = self.column(f0, self.r0, 120.0)[1] or max(cc[1] for cc in cols)
         self.floor, self.roof = lo, hi
         self.H = hi - lo
+        self.width = 2 * half_w
+        # sanity: an upright car cabin at the B-pillar.  Anything else means the scan is
+        # mis-oriented (floor not down / front not forward), in the wrong units, or partial.
+        problems = []
+        if not 800.0 <= self.H <= 1700.0:
+            problems.append(f"inside height {self.H:.0f} mm ({self.H / 25.4:.1f} in), expected 800-1700 mm")
+        if not 900.0 <= self.width <= 2400.0:
+            problems.append(f"inside width {self.width:.0f} mm ({self.width / 25.4:.1f} in), expected 900-2400 mm")
+        if problems:
+            raise ValueError(
+                "The scan does not look like an upright car cabin at the main hoop position: "
+                + "; ".join(problems) + ". Check the orientation (floor flat on the grid, arrow to the front), "
+                "the scan units, that the main hoop position is at the B-pillar, and that the scan covers both "
+                "sides of the car.")
 
     def column(self, f, r, half, hmin=None, hmax=None):
         """(floor, roof) = the largest empty interval of h in a vertical column."""
@@ -645,6 +659,9 @@ def _generate(points, lib, opts):
                     "lateral_half" if pack["id"].startswith("fd-") else "front_hoop")
     halo = pack["id"].startswith("fd-")       # FD: front structure as continuous side tubes
     front_legs = []                           # geometries carrying the front legs (door bars, dash)
+    if fh is not None and len(fh["pts"]) < 6:
+        raise ValueError("could not fit the front structure to this scan - check the orientation "
+                         "(arrow to the front) and that the scan includes the dash and A-pillars")
     if fh is not None:
         fp = fh["pts"]
         topL, topR = fp[2], fp[3]

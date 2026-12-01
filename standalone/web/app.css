@@ -55,7 +55,7 @@ details summary { cursor: pointer; color: #cfd5da; font-size: 13px; text-transfo
 .bar div { height: 100%; width: 30%; background: var(--green); animation: slide 1.2s infinite ease-in-out; }
 @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
 #progmsg { margin-top: 6px; font-size: 12.5px; }
-#viewwrap { position: relative; flex: 1; min-width: 0; }
+#viewwrap { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 #view { width: 100%; height: 100%; display: block; cursor: grab; }
 #empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
 #viewhelp { position: absolute; left: 12px; bottom: 10px; font-size: 12px; }
@@ -76,3 +76,19 @@ pre { white-space: pre-wrap; font-size: 11.5px; line-height: 1.45; background: #
 #modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; }
 #modal .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; max-width: 560px; line-height: 1.5; }
 code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
+
+.orow { display: flex; gap: 6px; margin: 7px 0; align-items: center; }
+.orow button { flex: 1; padding: 6px 8px; }
+.orow.views button { padding: 4px 6px; font-size: 12.5px; }
+.orow.views span { width: 40px; flex: none; }
+table.rot { width: 100%; border-collapse: collapse; margin: 4px 0; }
+table.rot td { padding: 2px 0; }
+table.rot td:first-child { width: 40px; color: var(--muted); }
+table.rot td:last-child { display: flex; gap: 4px; }
+table.rot button { flex: 1; padding: 4px 0; font-size: 12.5px; }
+button.active { border-color: var(--green); color: var(--green); }
+#frontlabel { position: absolute; display: none; transform: translate(-50%, -50%); pointer-events: none;
+  color: var(--green); font-weight: 700; font-size: 12px; letter-spacing: 1px; text-shadow: 0 0 3px #000; }
+#pickhint { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); background: #0b3d14;
+  color: #8dff99; padding: 7px 14px; border-radius: 6px; font-size: 13px; }
+#viewwrap.picking #view { cursor: crosshair; }

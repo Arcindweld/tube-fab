@@ -44,19 +44,42 @@ def load_scan(path, unit="auto"):
                  "size_mm": [hi[i] - lo[i] for i in range(3)]}
 
 
+def resolve_axes(d, pts=None):
+    """(up, forward) unit vectors in scan coordinates from a dict:
+    up = "+Z".."-X" | [x, y, z] | "auto" (auto orient: level to the floor, front guessed);
+    forward = "+Y".. | [x, y, z] | "auto" (longest horizontal extent, or auto orient's guess)."""
+    u = d.get("up") or "+Z"
+    f = d.get("forward") or "auto"
+    if u == "auto":
+        if not pts:
+            raise ValueError("auto orient needs the scan")
+        up, fwd, _ = scanio.auto_orient(pts)
+        if f != "auto":
+            fwd = scanio.AXES[f] if isinstance(f, str) else tuple(float(c) for c in f)
+        return scanio.orthonormal(up, fwd)
+    up = scanio.AXES[u] if isinstance(u, str) else tuple(float(c) for c in u)
+    if f == "auto":
+        if pts:
+            nearest = max(scanio.AXES, key=lambda k: sum(a * b for a, b in zip(scanio.AXES[k], up)))
+            fwd = scanio.AXES[scanio.auto_forward(pts, scanio.AXES[nearest])]
+        else:
+            fwd = (0.0, 1.0, 0.0)
+    else:
+        fwd = scanio.AXES[f] if isinstance(f, str) else tuple(float(c) for c in f)
+    up = scanio._unit(up)
+    if abs(sum(a * b for a, b in zip(up, scanio._unit(fwd)))) > 0.5:
+        raise ValueError("forward must be roughly horizontal (not along the up direction)")
+    return scanio.orthonormal(up, fwd)
+
+
 def options(d, pts=None):
     """CageOptions from a plain dict (JSON from the app or CLI flags).
-    Keys: pack, level, weight, weight_unit (lb|kg), gap_mm, up (+Z..), forward (+Y.. | auto),
+    Keys: pack, level, weight, weight_unit (lb|kg), gap_mm, up (+Z.. | [x,y,z] | auto),
+    forward (+Y.. | [x,y,z] | auto),
     driver_side, main_point [x,y,z] | station_mm (along forward from the scan's rear),
     helmet [x,y,z], shoulder [x,y,z], seats, material, structural, stock (in|mm),
     test_mass_kg."""
-    up = scanio.AXES[d.get("up") or "+Z"]
-    fw = d.get("forward") or "auto"
-    if fw == "auto":
-        fw = scanio.auto_forward(pts, up) if pts else "+Y"
-    fwd = scanio.AXES[fw]
-    if abs(sum(a * b for a, b in zip(up, fwd))) > 0.5:
-        raise ValueError("forward axis must be horizontal (not the up axis)")
+    up, fwd = resolve_axes(d, pts)
     w = d.get("weight")
     wl = None
     if w not in (None, "", 0):
@@ -91,7 +114,7 @@ def frame_info(pts, up, fwd):
     sv = [pr(p, side) for p in sample]
     hv = [pr(p, up) for p in sample]
     return {"f0": min(fv), "f1": max(fv), "s_mid": (min(sv) + max(sv)) / 2, "h1": max(hv),
-            "h0": min(hv), "side": side}
+            "h0": min(hv), "side": side, "width": max(sv) - min(sv)}
 
 
 def station_point(pts, up, fwd, station_mm):
