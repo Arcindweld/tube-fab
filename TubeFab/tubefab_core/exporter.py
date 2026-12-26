@@ -69,6 +69,19 @@ def export_all(sol, out_dir, post=None, write_gcode=True, gussets=None):
     for units in ("in", "mm"):
         p = os.path.join(out_dir, f"{job}_developed_blanks_{units}.dxf")
         drawings_to_dxf(flats, units).save(p); files[f"blanks_dxf_{units}"] = p
+    from . import benddata, weldest
+    for key, text in (("bends_lra", benddata.lra_csv(sol)), ("points_xyz", benddata.xyz_csv(sol))):
+        p = os.path.join(out_dir, f"{job}_{key}.csv")
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        files[key] = p
+    est = weldest.estimate(sol)
+    p = os.path.join(out_dir, f"{job}_weld_estimate.csv")
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        f.write(weldest.to_csv(est))
+    files["weld_csv"] = p
+    p = os.path.join(out_dir, f"{job}_weld_estimate.pdf")
+    weldest.build_pdf(est, p, st.job_name, st.units); files["weld_pdf"] = p
     p = os.path.join(out_dir, f"{job}_shop_guide.html")
     build_guide(sol, sticks, p); files["guide"] = p
     if write_gcode:

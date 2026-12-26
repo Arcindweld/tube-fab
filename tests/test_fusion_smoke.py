@@ -49,8 +49,8 @@ def test_import_and_register(fake_adsk):
     from TubeFab.tubefab_fusion import commands
     entry.run(None)
     from TubeFab.tubefab_fusion.commands_ext import EXT_COMMANDS
-    assert len(commands.COMMANDS) + len(EXT_COMMANDS) == 26
-    assert len(commands.HANDLERS) == 26 + 1           # + the auto-cage job event
+    assert len(commands.COMMANDS) + len(EXT_COMMANDS) == 28
+    assert len(commands.HANDLERS) == 28 + 1           # + the auto-cage job event
     entry.stop(None)
     assert commands.HANDLERS == []
 

@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "9fa98f6e-743b-4996-8fab-1e8f11af4593",
+  "author": "Arc Industries Welding",
+  "description": {
+    "": "FrameFab: frames in square, round and structural sections, cut to fit, with cut lists and stock plans."
+  },
+  "version": "0.2.0",
+  "runOnStartup": true,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

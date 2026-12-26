@@ -3,6 +3,7 @@
     python tools/tubefab_cli.py project.tubefab.json  -o out_folder
     python tools/tubefab_cli.py --demo -o out_folder      # sample frame
     python tools/tubefab_cli.py autocage scan.stl --purpose fd-pro-2026 --weight 2800 -o out
+    python tools/tubefab_cli.py bends table.csv --units in --od 1.75 --wall 0.12 --clr 6 -o out
     python tools/tubefab_cli.py autocage --list            # purposes / rulebooks
 
 Reads a project JSON (written by the Fusion add-in's export, or by hand) and
@@ -74,8 +75,50 @@ def autocage_main(argv):
     return 0
 
 
+def bends_main(argv):
+    from tubefab_core import benddata as BD
+    from tubefab_core.dies import Die, DieLibrary
+    from tubefab_core.tube import Tube
+    from tubefab_core.units import MM_PER_IN
+    ap = argparse.ArgumentParser(prog="tubefab_cli.py bends",
+                                 description="Tubes from XYZ points or LRA / YBC rows, then the shop files.")
+    ap.add_argument("table", help="CSV or text file")
+    ap.add_argument("--kind", default="auto", choices=["auto", "xyz", "lra", "ybc"])
+    ap.add_argument("--units", required=True, choices=["in", "mm"],
+                    help="units of --od/--wall/--clr, and of the table unless its header says")
+    ap.add_argument("--od", type=float, required=True)
+    ap.add_argument("--wall", type=float, required=True)
+    ap.add_argument("--clr", type=float, required=True, help="die centreline radius")
+    ap.add_argument("--clamp", type=float, default=0.0, help="die clamp length (default 0 = not checked)")
+    ap.add_argument("--material", default="DOM 1020")
+    ap.add_argument("--flip-rotation", action="store_true")
+    ap.add_argument("-o", "--out", default="tubefab_out")
+    a = ap.parse_args(argv)
+    k = MM_PER_IN if a.units == "in" else 1.0
+    die = Die(id="cli", name=f"{a.od:g} x {a.clr:g} {a.units}", od_mm=a.od * k, clr_nominal_mm=a.clr * k,
+              wall_mm=a.wall * k, material=a.material, clamp_len_mm=a.clamp * k)
+    with open(a.table, encoding="utf-8-sig") as f:
+        imps = BD.parse(f.read(), a.kind, a.units, die.clr_mm, a.flip_rotation)
+    proj = Project(tubes=[Tube(i.name or f"T{n}", i.points, a.od * k, a.wall * k, die_ids=["cli"],
+                               material=a.material) for n, i in enumerate(imps, 1)],
+                   lib=DieLibrary([die], "cli"))
+    proj.settings.units = a.units
+    proj.settings.job_name = os.path.splitext(os.path.basename(a.table))[0]
+    for i in imps:
+        for w in i.warnings + BD.radius_warnings(i, die):
+            print("[WARNING]", w)
+    sol = solve(proj)
+    for i in sol.issues:
+        print(i)
+    files = export_all(sol, a.out, write_gcode=False)
+    print(f"{len(imps)} tubes, wrote {len(files)} files to {os.path.abspath(a.out)}")
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["bends"]:
+        return bends_main(argv[1:])
     if argv[:1] == ["autocage"]:
         return autocage_main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
