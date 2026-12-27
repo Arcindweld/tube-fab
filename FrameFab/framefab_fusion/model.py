@@ -253,6 +253,7 @@ def _cut_line(sk, z_far, z_cut, mid_xy, tilt, size, name):
     dims.addDistanceDimension(cut.startSketchPoint, cut.endSketchPoint, DO.AlignedDimensionOrientation,
                               q(size, z_cut + tilt * size))
     sk.name = name
+    sk.isVisible = False          # it drives the cut plane; hidden like a used sketch
     return cut
 
 
@@ -391,6 +392,7 @@ def build_member(parent, sol, i, sec):
         else:                                          # compound angle: plane through three fixed points
             sk = comp.sketches.add(comp.xYConstructionPlane)
             sk.name = name + " compound cut"
+            sk.isVisible = False
             pts = []
             for x, y in ((0, 0), (size, 0), (0, size)):
                 q = sk.sketchPoints.add(sk.modelToSketchSpace(_p(x, y, z - (n.x * x + n.y * y) / n.z)))
