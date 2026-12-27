@@ -1021,6 +1021,8 @@ EXT_COMMANDS = [
     ("TubeFab_Import", "Import Project", "Open a .tubefab.json project", "export", import_created),
 ]
 
+from .commands_shop import SHOP_COMMANDS  # noqa: E402
+EXT_COMMANDS += SHOP_COMMANDS
 from .commands_rules import RULE_COMMANDS  # noqa: E402
 EXT_COMMANDS += RULE_COMMANDS
 from .commands_cagegen import CAGEGEN_COMMANDS  # noqa: E402

@@ -4,7 +4,7 @@ A Fusion add-in for round-tube work like roll cages, chassis and frames. You des
 
 All the engineering math is plain Python with no dependencies (`TubeFab/tubefab_core`). The same engine runs inside Fusion and from the command line (`tools/tubefab_cli.py`). Every drawing and table shows **inches and millimetres**.
 
-> **Status 0.5.0.** The core engine is tested against independent hand calculations (106 tests, see *Verification*). It has been run live in Fusion (build 2706.1.17): tubes, copes, tabs/slots, gussets, edits, mirrors, point connections, extraction, wall features, scan fits, import and every export. Cut fits measured 0.000 mm gap with no interference.
+> **Status 0.6.0.** The core engine is tested against independent hand calculations (135 tests, see *Verification*). Version 0.5 was run live in Fusion (build 2706.1.17): tubes, copes, tabs/slots, gussets, edits, mirrors, point connections, extraction, wall features, scan fits, import and every export. Cut fits measured 0.000 mm gap with no interference. Import Bend Data and Weld Estimate (0.6) are tested outside Fusion only so far.
 
 ---
 
@@ -129,6 +129,8 @@ All of these are in the add-in. Each was run live in Fusion, except where marked
 * Scan references: ball-target sphere fit on scan meshes, and round or square section centres.
 * 32 OD × wall presets. Materials include E235/E355, 25CrMo4, T45, DOM, 4130, 304/316/321 stainless, 6061/6063 aluminium and titanium.
 
+* **Import Bend Data**: tubes from pasted or file XYZ corner points or LRA / YBC rows (inches, fractions or mm; several tubes per file). Nothing is built if any row is wrong.
+
 **Tooling and checks**
 * Die library with calibration: nominal and released CLR, springback (linear fit), stock-consumption k, a signed rotation offset, start-mark offset and mandrel elbows.
 * Guided one-bend calibration.
@@ -156,6 +158,8 @@ All of these are in the add-in. Each was run live in Fusion, except where marked
 
 **Outputs**
 * Shop packet PDF: cut list, tube cards, LRA/YBC tables, XYZ apex table, stock layout, and developed toolpath previews with cycle times.
+* **Weld Estimate** (CSV + PDF): weld length per joint measured on the model's joint lines, plus filler, gas, time and cost from editable shop settings. A quoting aid, not a weld procedure.
+* Bend data CSVs: LRA and XYZ per tube, in inches and mm. They read back in with Import Bend Data.
 * 1:1 wrap PDF (tiled when too big for a sheet), with landing strips and slots.
 * DXF in inches and mm for wraps, developed blanks and gussets.
 * STEP per tube as modelled. IGES is blocked on Fusion Personal; STL is used if no CAD format is allowed.

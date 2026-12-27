@@ -37,6 +37,7 @@ class Settings:
     etch_ids: bool = True             # tube IDs / bend info in mark output
     etch_scale: float = 1.0           # 0.25 .. 4.0
     etch_style: str = "single"        # "single" (single-line) | "stencil" (cut-through)
+    weld: dict = field(default_factory=dict)   # weld estimate settings (weldest.WeldSettings)
 
     def to_dict(self):
         return dict(self.__dict__)

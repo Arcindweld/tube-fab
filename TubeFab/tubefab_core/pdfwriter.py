@@ -134,7 +134,7 @@ class PDF:
                        f"/Resources << /Font << /F1 {f1} 0 R /F2 {f2} 0 R >> >> "
                        f"/Contents {cid} 0 R >>").encode())
             kids.append(pid)
-        info = add(f"<< /Title ({_esc(self.title)}) /Producer (TubeFab) >>".encode("latin-1"))
+        info = add(f"<< /Title ({_esc(self.title)}) /Producer (Arc Industries fab tools) >>".encode("latin-1"))
         pid = add((f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] "
                    f"/Count {len(kids)} >>").encode())
         assert pid == pages_id
